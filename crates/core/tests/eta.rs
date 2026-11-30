@@ -460,6 +460,40 @@ fn posting_never_waits_on_the_eta_when_it_is_down_the_documents_stay_pending() {
     );
 }
 
+/** A USB token that isn't plugged in, or is locked. */
+struct UnpluggedToken;
+
+impl manager_core::eta::cades::Signer for UnpluggedToken {
+    fn certificate(&self) -> Result<Vec<u8>, String> {
+        Err("The token is not connected".into())
+    }
+    fn sign(&self, _data: &[u8]) -> Result<Vec<u8>, String> {
+        Err("The token is not connected".into())
+    }
+}
+
+#[test]
+fn with_the_token_unplugged_the_documents_stay_pending_and_go_once_it_is_back() {
+    let s = Sample::new();
+    s.on();
+    s.invoice();
+    s.invoice();
+    let eta = FakeEta::default();
+    assert_eq!(
+        code(s.business.send_pending_eta(&UnpluggedToken, &eta, now())),
+        "eta_signing_failed"
+    );
+    assert_eq!(s.state("invoice", 1).status, "pending");
+    assert_eq!(s.state("invoice", 2).status, "pending");
+    assert_eq!(
+        s.business
+            .send_pending_eta(&TestSigner::new(), &eta, now())
+            .unwrap(),
+        2
+    );
+    assert_eq!(s.state("invoice", 1).status, "submitted");
+}
+
 #[test]
 fn a_refused_or_invalid_document_is_listed_with_the_etas_reason_and_an_accepted_one_can_be_cancelled(
 ) {
