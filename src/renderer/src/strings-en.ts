@@ -1195,5 +1195,6 @@ export const en: Strings = {
     server_identity_changed: "This server isn't the PC you connected to before (its certificate changed). Check the PC before going on.",
     not_a_server: "This address isn't a Manager+ server.",
     server_port_busy: "Another program is using this port. Choose another port number.",
+    sign_in_throttled: "Too many wrong passwords. Wait half a minute, then try again.",
   },
 };

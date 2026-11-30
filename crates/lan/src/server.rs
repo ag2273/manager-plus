@@ -7,11 +7,11 @@
 
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use manager_core::methods::is_business_method;
 use manager_core::{Business, BusinessError, Result};
@@ -41,8 +41,24 @@ struct Shared {
     /** Sign-ins by session token, held only in memory: restarting the server signs everyone out. */
     sessions: Mutex<HashMap<String, Arc<Business>>>,
     connections: Mutex<HashMap<u64, Connection>>,
+    /** Wrong passwords by PC address and user name, to slow down guessing. */
+    failures: Mutex<HashMap<(IpAddr, String), Failures>>,
     stopping: AtomicBool,
 }
+
+/** Wrong passwords in a row, and when the last one was. */
+struct Failures {
+    count: u32,
+    last: Instant,
+}
+
+/** After this many wrong passwords in a row, a PC waits `LOCKED_FOR` before trying that name again. */
+const MAX_FAILURES: u32 = 5;
+const LOCKED_FOR: Duration = Duration::from_secs(30);
+/** A connection that hasn't finished the TLS handshake and sent a request by then is closed. */
+const FIRST_REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/** A client that stops reading its replies is dropped after this; it resumes on its next call. */
+const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 
 /** A running server; `close` stops it, ends every connection and signs everyone out. */
 pub struct RunningServer {
@@ -116,7 +132,42 @@ impl Shared {
      * Signs in, within the licence's number of users. A PC that went away without signing out
      * keeps its seat while it may come back; when the seats run out, those sessions end first.
      */
-    fn sign_in(&self, name: &str, password: &str) -> Result<Business> {
+    fn sign_in(&self, name: &str, password: &str, from: Option<IpAddr>) -> Result<Business> {
+        let key = from.map(|ip| (ip, name.trim().to_lowercase()));
+        if let Some(key) = &key {
+            let failures = lock(&self.failures);
+            if let Some(f) = failures.get(key) {
+                if f.count >= MAX_FAILURES && f.last.elapsed() < LOCKED_FOR {
+                    return refuse(
+                        "sign_in_throttled",
+                        "Too many wrong passwords; wait a little and try again",
+                    );
+                }
+            }
+        }
+        let result = self.try_sign_in(name, password);
+        if let Some(key) = key {
+            let mut failures = lock(&self.failures);
+            match &result {
+                Err(e) if e.code == "sign_in_failed" => {
+                    failures.retain(|_, f| f.last.elapsed() < LOCKED_FOR);
+                    let f = failures.entry(key).or_insert(Failures {
+                        count: 0,
+                        last: Instant::now(),
+                    });
+                    f.count += 1;
+                    f.last = Instant::now();
+                }
+                Ok(_) => {
+                    failures.remove(&key);
+                }
+                Err(_) => {}
+            }
+        }
+        result
+    }
+
+    fn try_sign_in(&self, name: &str, password: &str) -> Result<Business> {
         match self.file.sign_in(name, password) {
             Err(e) if e.code == "licence_users_exceeded" => {
                 let live: Vec<String> = lock(&self.connections)
@@ -155,7 +206,12 @@ impl Shared {
                 json!({ "app": "manager-plus", "protocol": 1, "settings": self.file.settings()? }),
             ),
             "signIn" => {
-                let business = self.sign_in(&text(request, "name"), &text(request, "password"))?;
+                let from = lock(&self.connections)
+                    .get(&connection)
+                    .and_then(|c| c.stream.peer_addr().ok())
+                    .map(|a| a.ip());
+                let business =
+                    self.sign_in(&text(request, "name"), &text(request, "password"), from)?;
                 let user =
                     serde_json::to_value(business.current_user()).expect("a user serializes");
                 let token = token();
@@ -215,8 +271,13 @@ impl Shared {
         let Ok(tls) = rustls::ServerConnection::new(config) else {
             return;
         };
+        // Until the first request, a silent connection is closed; after it, an idle PC stays
+        // connected (keepalive notices one that vanished).
+        let _ = stream.set_read_timeout(Some(FIRST_REQUEST_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(WRITE_TIMEOUT));
         let mut reader = BufReader::new(rustls::StreamOwned::new(tls, stream));
         let mut line = Vec::new();
+        let mut first = true;
         loop {
             line.clear();
             match reader
@@ -227,6 +288,10 @@ impl Shared {
                 Ok(0) | Err(_) => break,
                 Ok(_) if line.last() != Some(&b'\n') => break, // too long, or cut off
                 Ok(_) => {}
+            }
+            if first {
+                first = false;
+                let _ = reader.get_ref().sock.set_read_timeout(None);
             }
             if line.iter().all(u8::is_ascii_whitespace) {
                 continue;
@@ -296,6 +361,7 @@ pub fn start(file: &Business, identity: &Identity, host: &str, port: u16) -> Res
         file: file.signed_out(),
         sessions: Mutex::new(HashMap::new()),
         connections: Mutex::new(HashMap::new()),
+        failures: Mutex::new(HashMap::new()),
         stopping: AtomicBool::new(false),
     });
     let accepting = {

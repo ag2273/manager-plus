@@ -187,6 +187,23 @@ fn a_client_that_lost_its_connection_resumes_its_session_on_the_next_call() {
     assert!(client.call("items", &[]).is_ok());
 }
 
+#[test]
+fn after_five_wrong_passwords_a_pc_must_wait_before_trying_again_and_others_are_not_held_up() {
+    let served = serve();
+    let guesser = connect(&served);
+    for _ in 0..5 {
+        assert_eq!(code(guesser.sign_in(manager().0, "خطأ")), "sign_in_failed");
+    }
+    // Even the right password waits now, so guessing it takes too long to be worth trying.
+    assert_eq!(
+        code(guesser.sign_in(manager().0, manager().1)),
+        "sign_in_throttled"
+    );
+    // The wait is per PC address and user name: the cashier (here on the same address) isn't held up.
+    let till = connect(&served);
+    assert!(till.sign_in(cashier().0, cashier().1).is_ok());
+}
+
 fn wait_for_clients(server: &RunningServer, count: usize) {
     for _ in 0..100 {
         if server.clients() == count {
