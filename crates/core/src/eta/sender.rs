@@ -71,9 +71,10 @@ impl Business {
     }
 
     /**
-     * Signs and submits every pending document. A document that can't be prepared or signed, or that
-     * the ETA refuses, is marked failed with the reason, for the owner to fix and retry; the others
-     * go on. Returns how many were accepted. The token is asked to sign with the file unlocked.
+     * Signs and submits every pending document. A document that can't be prepared, or that the ETA
+     * refuses, is marked failed with the reason, for the owner to fix and retry; the others go on.
+     * When the token can't sign, nothing is sent and every document stays pending. Returns how many
+     * were accepted. The token is asked to sign with the file unlocked.
      */
     pub fn send_pending_eta(
         &self,
@@ -95,7 +96,11 @@ impl Business {
                         json!([{ "signatureType": "I", "value": encode(&signature) }]);
                     signed.push((row, document));
                 }
-                Err(error) if error.code == "internal" => return Err(error),
+                // The token unplugged or locked is this PC's problem, not the document's: they all
+                // stay pending for the next try, and "send now" says why nothing went.
+                Err(error) if error.code == "internal" || error.code == "eta_signing_failed" => {
+                    return Err(error)
+                }
                 Err(error) => {
                     let failed = EtaOutcome {
                         status: "failed",
