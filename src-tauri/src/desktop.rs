@@ -772,10 +772,35 @@ pub async fn desktop(
                     },
                 };
                 let mut open = state.open.lock().unwrap();
-                let path = open.path.clone().expect("checked above");
+                // The file may have closed, or the user changed, while the dialog was open.
+                let still_manager = open
+                    .current()
+                    .and_then(|b| b.current_user())
+                    .is_some_and(|u| u.role == "manager");
+                let (Some(path), true) = (open.path.clone(), still_manager) else {
+                    return Err(BusinessError::new(
+                        "restore_needs_manager",
+                        "Only a manager on the PC that holds the file can restore",
+                    ));
+                };
                 // Clients would see the file change under them; serving starts again on the restored file.
-                open.serving = None;
-                let restored = open.current().expect("checked above").restore(&backup)?;
+                let served_on = open.serving.take().map(|s| s.server.port);
+                let outcome = match open.current() {
+                    Some(business) => business.restore(&backup),
+                    None => Err(BusinessError::new("sign_in_required", "Sign in first")),
+                };
+                let restored = match outcome {
+                    Ok(restored) => restored,
+                    Err(error) => {
+                        // The file is as it was: serve it again to the PCs that were using it.
+                        if let Some(port) = served_on {
+                            if let Err(e) = start_serving(&app, &mut open, port) {
+                                eprintln!("Serving again after a failed restore failed: {e}");
+                            }
+                        }
+                        return Err(error);
+                    }
+                };
                 // The old handles now hold nothing; the restored file opens signed out.
                 if let Some(old) = open.current.take() {
                     old.sign_out();

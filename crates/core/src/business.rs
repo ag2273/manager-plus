@@ -181,16 +181,49 @@ pub fn copy_database(conn: &Connection, target: &str) -> Result<()> {
     Ok(())
 }
 
-/** Puts a copy back over a file, dropping the file's journal so SQLite doesn't replay it on the copy. */
-pub fn replace_file(backup: &str, target: &str) -> Result<()> {
+/**
+ * Copies a business file to a temporary file beside `target`, written to disk, ready to take its
+ * place with `swap_in`. Nothing happens to `target`, so a copy that fails leaves it as it was.
+ */
+fn stage_copy(backup: &str, target: &str) -> Result<String> {
     if !Path::new(backup).exists() {
         return refuse("file_not_found", format!("No file at {backup}"));
     }
+    let staged = format!("{target}.restoring");
+    let copied =
+        std::fs::copy(backup, &staged).and_then(|_| std::fs::File::open(&staged)?.sync_all());
+    if let Err(e) = copied {
+        let _ = std::fs::remove_file(&staged);
+        return Err(BusinessError::new("internal", e.to_string()));
+    }
+    Ok(staged)
+}
+
+/**
+ * Puts a staged copy in place of `target` in one rename, so the file is either the old one or the
+ * new one, never half of each. The old file's journal goes first, so SQLite doesn't replay it on
+ * the copy; the file must be closed.
+ */
+fn swap_in(staged: &str, target: &str) -> Result<()> {
     for suffix in ["-wal", "-shm"] {
         let _ = std::fs::remove_file(format!("{target}{suffix}"));
     }
-    std::fs::copy(backup, target).map_err(|e| BusinessError::new("internal", e.to_string()))?;
-    Ok(())
+    std::fs::rename(staged, target).map_err(|e| {
+        let _ = std::fs::remove_file(staged);
+        BusinessError::new("internal", e.to_string())
+    })
+}
+
+/** Puts a copy back over a closed file, safely: see `stage_copy` and `swap_in`. */
+pub fn replace_file(backup: &str, target: &str) -> Result<()> {
+    swap_in(&stage_copy(backup, target)?, target)
+}
+
+/** Opens a business file again on the same handle, as `Business::open` sets it up. */
+fn reopen(path: &str) -> Result<Connection> {
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")?;
+    Ok(conn)
 }
 
 pub(crate) fn to_western_digits(text: &str) -> String {
@@ -342,10 +375,14 @@ impl Business {
                 copy_database(&conn, &before).and_then(|_| crate::migrations::migrate(&mut conn));
             if let Err(error) = upgraded {
                 drop(conn);
-                if Path::new(&before).exists() {
-                    let _ = replace_file(&before, path);
-                }
                 eprintln!("{error}");
+                let put_back = Path::new(&before).exists() && replace_file(&before, path).is_ok();
+                if !put_back {
+                    return refuse(
+                        "migration_failed",
+                        format!("Upgrading {path} failed; the copy from before is at {before}"),
+                    );
+                }
                 return refuse(
                     "migration_failed",
                     format!("Upgrading {path} failed; it was put back as it was"),
@@ -1282,13 +1319,21 @@ impl Business {
                 );
                 copy_database(&conn, &target)?;
             }
+            // The backup is copied beside the file first: if that fails, this file is untouched and open.
+            let staged = stage_copy(backup_path, &path)?;
             // Close the file: what is left in its place is an empty database.
             let closed = std::mem::replace(&mut *conn, Connection::open_in_memory()?);
-            closed
-                .close()
-                .map_err(|(_, e)| BusinessError::new("internal", e.to_string()))?;
+            if let Err((closed, e)) = closed.close() {
+                *conn = closed;
+                let _ = std::fs::remove_file(&staged);
+                return Err(BusinessError::new("internal", e.to_string()));
+            }
+            if let Err(error) = swap_in(&staged, &path) {
+                // The file is still the one it was: open it again, so this handle keeps working.
+                *conn = reopen(&path)?;
+                return Err(error);
+            }
         }
-        replace_file(backup_path, &path)?;
         Business::open(&path)
     }
 
