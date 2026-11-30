@@ -73,31 +73,16 @@ export async function activate(
   if (licence.revoked_at) throw new Refused("licence_revoked");
 
   const at = now.toISOString();
-  const current = await db
-    .prepare("SELECT id, machine FROM activations WHERE licence_id = ? AND ended_at IS NULL")
-    .bind(licence.id)
-    .first<ActivationRow>();
   const appVersion = input.appVersion.slice(0, 32);
-  if (!current) {
-    await db
-      .prepare("INSERT INTO activations (licence_id, machine, app_version, activated_at) VALUES (?, ?, ?, ?)")
-      .bind(licence.id, machine, appVersion, at)
-      .run();
-  } else if (current.machine !== machine) {
-    const since = new Date(now.getTime() - YEAR_MS).toISOString();
-    const moves = await db
-      .prepare("SELECT COUNT(*) AS n FROM activations WHERE licence_id = ? AND end_reason = 'move' AND ended_at >= ?")
-      .bind(licence.id, since)
-      .first<{ n: number }>();
-    if ((moves?.n ?? 0) >= MOVES_PER_YEAR) throw new Refused("licence_moves_exhausted");
-    await db.batch([
-      db.prepare("UPDATE activations SET ended_at = ?, end_reason = 'move' WHERE id = ?").bind(at, current.id),
-      db
-        .prepare("INSERT INTO activations (licence_id, machine, app_version, activated_at) VALUES (?, ?, ?, ?)")
-        .bind(licence.id, machine, appVersion, at),
-    ]);
-  } else {
-    await db.prepare("UPDATE activations SET app_version = ? WHERE id = ?").bind(appVersion, current.id).run();
+  // A licence has at most one current PC (a unique index). When another request for the same key
+  // got there first, the write is refused and this one decides again on what that request left.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await takeOver(db, licence.id, machine, appVersion, now);
+      break;
+    } catch (error) {
+      if (attempt >= 5 || !isUniqueViolation(error)) throw error;
+    }
   }
   return sign({
     licenceId: `L-${licence.id}`,
@@ -107,6 +92,37 @@ export async function activate(
     supportUntil: licence.support_until,
     issuedAt: at,
   });
+}
+
+const isUniqueViolation = (error: unknown) => error instanceof Error && error.message.includes("UNIQUE constraint failed");
+
+/** Makes `machine` the licence's current PC, as a move if another PC had it. */
+async function takeOver(db: D1Like, licenceId: number, machine: string, appVersion: string, now: Date): Promise<void> {
+  const at = now.toISOString();
+  const current = await db
+    .prepare("SELECT id, machine FROM activations WHERE licence_id = ? AND ended_at IS NULL")
+    .bind(licenceId)
+    .first<ActivationRow>();
+  const insert = db
+    .prepare("INSERT INTO activations (licence_id, machine, app_version, activated_at) VALUES (?, ?, ?, ?)")
+    .bind(licenceId, machine, appVersion, at);
+  if (!current) {
+    await insert.run();
+  } else if (current.machine !== machine) {
+    const since = new Date(now.getTime() - YEAR_MS).toISOString();
+    const moves = await db
+      .prepare("SELECT COUNT(*) AS n FROM activations WHERE licence_id = ? AND end_reason = 'move' AND ended_at >= ?")
+      .bind(licenceId, since)
+      .first<{ n: number }>();
+    if ((moves?.n ?? 0) >= MOVES_PER_YEAR) throw new Refused("licence_moves_exhausted");
+    // One transaction: if another request already ended that activation, the insert is refused.
+    await db.batch([
+      db.prepare("UPDATE activations SET ended_at = ?, end_reason = 'move' WHERE id = ? AND ended_at IS NULL").bind(at, current.id),
+      insert,
+    ]);
+  } else {
+    await db.prepare("UPDATE activations SET app_version = ? WHERE id = ?").bind(appVersion, current.id).run();
+  }
 }
 
 /** Counts a request against a bucket's limit per window; false once the limit is reached. */

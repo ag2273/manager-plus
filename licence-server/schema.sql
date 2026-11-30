@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS activations (
   end_reason TEXT CHECK (end_reason IN ('move', 'reset', 'revoke'))
 );
 CREATE INDEX IF NOT EXISTS activations_by_licence ON activations (licence_id, ended_at);
+-- At most one current PC per licence, so two activations at once can't both take it.
+CREATE UNIQUE INDEX IF NOT EXISTS one_current_activation ON activations (licence_id) WHERE ended_at IS NULL;
 
 -- Payments recorded by hand: licence sales and yearly support renewals. Amounts in piastres.
 CREATE TABLE IF NOT EXISTS payments (

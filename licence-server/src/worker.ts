@@ -54,6 +54,17 @@ async function isAdmin(request: Request, env: Env): Promise<boolean> {
   return sameSecret(password, env.ADMIN_PASSWORD);
 }
 
+/**
+ * Whether a change comes from the admin page itself. The browser sends the saved password with any
+ * request to this server, even one another site makes it send, so a change must be JSON (which a
+ * plain form on another site can't send) and, when the browser names the page's origin, this one.
+ */
+function fromAdminPage(request: Request, url: URL): boolean {
+  const type = request.headers.get("Content-Type") ?? "";
+  const origin = request.headers.get("Origin");
+  return type.split(";")[0]!.trim().toLowerCase() === "application/json" && (origin === null || origin === url.origin);
+}
+
 async function body<T>(request: Request): Promise<T> {
   try {
     return (await request.json()) as T;
@@ -103,6 +114,7 @@ export async function handle(request: Request, env: Env, now = new Date()): Prom
           },
         });
       }
+      if (request.method !== "GET" && !fromAdminPage(request, url)) return json({ error: "forbidden" }, 403);
       return await adminApi(url.pathname.slice("/admin/api".length), request, env, now);
     }
     return json({ error: "not_found" }, 404);
