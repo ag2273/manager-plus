@@ -15,20 +15,24 @@ function verifyLicence(file: { payload: string; signature: string }, publicKeyPe
   return payload;
 }
 
-/** D1 on an in-memory SQLite database, as far as the server uses it. */
-function sqliteD1(): D1Like {
+/**
+ * D1 on an in-memory SQLite database, as far as the server uses it. With `slow`, every query waits
+ * a turn first, so requests running at once interleave the way they can on Cloudflare.
+ */
+function sqliteD1(slow = false): D1Like {
+  const turn = () => (slow ? new Promise((resolve) => setTimeout(resolve, 0)) : Promise.resolve());
   const db = new Database(":memory:");
   db.exec(readFileSync(join(import.meta.dirname, "..", "schema.sql"), "utf8"));
   const statement = (sql: string, values: unknown[] = []): D1Statement & { exec(): unknown } => ({
     bind: (...v) => statement(sql, v),
-    first: async <T>() => (db.prepare(sql).get(...values) as T | undefined) ?? null,
-    all: async <T>() => ({ results: db.prepare(sql).all(...values) as T[] }),
-    run: async () => db.prepare(sql).run(...values),
+    first: async <T>() => (await turn(), (db.prepare(sql).get(...values) as T | undefined) ?? null),
+    all: async <T>() => (await turn(), { results: db.prepare(sql).all(...values) as T[] }),
+    run: async () => (await turn(), db.prepare(sql).run(...values)),
     exec: () => db.prepare(sql).run(...values),
   });
   return {
     prepare: (sql) => statement(sql),
-    batch: async (list) => db.transaction(() => list.map((s) => (s as ReturnType<typeof statement>).exec()))(),
+    batch: async (list) => (await turn(), db.transaction(() => list.map((s) => (s as ReturnType<typeof statement>).exec()))()),
   };
 }
 
@@ -43,8 +47,8 @@ const PC_A = "a".repeat(32);
 const PC_B = "b".repeat(32);
 const PC_C = "c".repeat(32);
 
-function freshEnv(): Env {
-  return { ...env, DB: sqliteD1() };
+function freshEnv(slow = false): Env {
+  return { ...env, DB: sqliteD1(slow) };
 }
 
 const at = (iso: string) => new Date(iso);
@@ -128,6 +132,18 @@ describe("activation", () => {
     expect(licence).toMatchObject({ machine: PC_B, movesUsed: 0 });
   });
 
+  test("PCs activating one key at the same moment can't get more licence files than the moves allow", async () => {
+    const e = freshEnv(true);
+    const { key } = await newLicence(e);
+    const pcs = ["1", "2", "3", "4", "5"].map((d) => d.repeat(32));
+    const results = await Promise.all(pcs.map((pc, i) => activateOn(e, key, pc, undefined, `198.51.100.${i + 1}`)));
+    // The first activation, then at most two moves.
+    expect(results.filter((r) => r.status === 200).length).toBeLessThanOrEqual(3);
+    expect(results.every((r) => r.status === 200 || r.data.error === "licence_moves_exhausted")).toBe(true);
+    const [licence] = (await call(e, "/admin/api/licences", { headers: admin })).data as unknown as { machine: string }[];
+    expect(pcs).toContain(licence!.machine);
+  });
+
   test("activation is rate limited per address", async () => {
     const e = freshEnv();
     for (let i = 0; i < 10; i++) expect((await activateOn(e, "AAAA-BBBB-CCCC-DDDD", PC_A, undefined, "198.51.100.7")).status).toBe(404);
@@ -156,6 +172,27 @@ describe("the admin page", () => {
     const page = await call(e, "/admin", { headers: admin });
     expect(page.status).toBe(200);
     expect(String(page.data)).toContain("تراخيص Manager+");
+  });
+
+  test("another site can't change licences through the owner's signed-in browser", async () => {
+    const e = freshEnv();
+    const { id, key } = await newLicence(e);
+    // A form on another site posts with its own origin, or as a plain form without JSON.
+    const fromElsewhere = await call(e, `/admin/api/licences/${id}/revoke`, {
+      headers: { ...admin, Origin: "https://evil.example" },
+      body: {},
+    });
+    expect(fromElsewhere).toEqual({ status: 403, data: { error: "forbidden" } });
+    const plainForm = await call(e, `/admin/api/licences/${id}/revoke`, {
+      headers: { ...admin, "Content-Type": "application/x-www-form-urlencoded" },
+      body: {},
+    });
+    expect(plainForm).toEqual({ status: 403, data: { error: "forbidden" } });
+    expect((await activateOn(e, key, PC_A)).status).toBe(200);
+    // The admin page itself, on this server's own address, still works.
+    const own = await call(e, `/admin/api/licences/${id}/revoke`, { headers: { ...admin, Origin: "https://licence.example" }, body: {} });
+    expect(own.status).toBe(200);
+    expect(await activateOn(e, key, PC_A)).toEqual({ status: 403, data: { error: "licence_revoked" } });
   });
 
   test("creates keys, records payments, extends support and users, issues a new key; the app gets the new terms on its next activation", async () => {
