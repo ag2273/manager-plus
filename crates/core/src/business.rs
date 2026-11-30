@@ -190,8 +190,13 @@ fn stage_copy(backup: &str, target: &str) -> Result<String> {
         return refuse("file_not_found", format!("No file at {backup}"));
     }
     let staged = format!("{target}.restoring");
-    let copied =
-        std::fs::copy(backup, &staged).and_then(|_| std::fs::File::open(&staged)?.sync_all());
+    // Windows only flushes a file opened for writing.
+    let copied = std::fs::copy(backup, &staged).and_then(|_| {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)?
+            .sync_all()
+    });
     if let Err(e) = copied {
         let _ = std::fs::remove_file(&staged);
         return Err(BusinessError::new("internal", e.to_string()));
