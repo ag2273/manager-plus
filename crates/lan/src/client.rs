@@ -93,13 +93,29 @@ struct Link {
 impl Link {
     /** Opens TLS to the server and checks its certificate against the pinned fingerprint, if any. */
     fn open(host: &str, port: u16, pinned: Option<&str>) -> Result<(Link, String)> {
-        let address = (host, port)
+        let addresses: Vec<_> = (host, port)
             .to_socket_addrs()
             .map_err(|e| unreachable(format!("Cannot find {host}: {e}")))?
-            .next()
-            .ok_or_else(|| unreachable(format!("Cannot find {host}")))?;
-        let mut tcp = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
-            .map_err(|e| unreachable(format!("Cannot reach {host}:{port}: {e}")))?;
+            .collect();
+        if addresses.is_empty() {
+            return Err(unreachable(format!("Cannot find {host}")));
+        }
+        // A name can give several addresses (IPv6 and IPv4, or a PC on two networks): the first that answers.
+        let mut last_error = None;
+        let mut tcp = None;
+        for address in &addresses {
+            match TcpStream::connect_timeout(address, CONNECT_TIMEOUT) {
+                Ok(stream) => {
+                    tcp = Some(stream);
+                    break;
+                }
+                Err(e) => last_error = Some(e),
+            }
+        }
+        let mut tcp = tcp.ok_or_else(|| {
+            let why = last_error.map(|e| e.to_string()).unwrap_or_default();
+            unreachable(format!("Cannot reach {host}:{port}: {why}"))
+        })?;
         let _ = tcp.set_nodelay(true);
         let _ = tcp.set_read_timeout(Some(CONNECT_TIMEOUT));
         let _ = tcp.set_write_timeout(Some(REQUEST_TIMEOUT));
