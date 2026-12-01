@@ -402,3 +402,23 @@ fn every_method_has_the_roles_the_typescript_core_gives_it() {
         assert_eq!(a, e, "{method}");
     }
 }
+
+#[test]
+fn a_password_never_shows_when_a_sign_in_or_a_new_user_is_logged() {
+    let logged = format!(
+        "{:?} {:?}",
+        Credentials {
+            name: "أيمن".into(),
+            password: "كلمة سر قوية".into(),
+        },
+        user("سارة", "cashier", "سر الكاشير")
+    );
+    assert!(
+        logged.contains("أيمن") && logged.contains("سارة"),
+        "{logged}"
+    );
+    assert!(
+        !logged.contains("كلمة سر قوية") && !logged.contains("سر الكاشير"),
+        "{logged}"
+    );
+}
