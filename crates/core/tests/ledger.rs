@@ -516,3 +516,20 @@ fn the_rust_method_list_is_the_screens_list() {
     let names: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
     assert_eq!(names, manager_core::methods::BUSINESS_METHODS);
 }
+
+#[test]
+fn an_amount_in_another_currency_must_be_whole_and_positive_like_any_amount() {
+    for foreign in [100.5, -100.0, 0.0] {
+        let business = new_shop();
+        let mut lines = vec![
+            JournalLine::debit(account(&business, "6100"), 100),
+            JournalLine::credit(account(&business, "1110"), 100),
+        ];
+        lines[1].foreign = Some(foreign);
+        assert_eq!(
+            code(business.post_journal_entry(&entry("2026-11-01", lines))),
+            "line_amount_invalid",
+            "{foreign}"
+        );
+    }
+}

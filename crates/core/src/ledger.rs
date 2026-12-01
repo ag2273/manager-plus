@@ -168,6 +168,12 @@ fn piastres(value: f64) -> Option<Piastres> {
 
 /** A line's debit and credit in whole piastres, one of them zero; anything else is refused. */
 fn amounts(line: &JournalLine) -> Result<(Piastres, Piastres)> {
+    if line.foreign.is_some_and(|f| piastres(f).is_none()) {
+        return refuse(
+            "line_amount_invalid",
+            "An amount in another currency must be a whole positive number",
+        );
+    }
     let has_debit = line.debit.is_some_and(|d| d != 0.0);
     let has_credit = line.credit.is_some_and(|c| c != 0.0);
     let amount = if has_debit { line.debit } else { line.credit };
@@ -273,7 +279,7 @@ pub fn post_journal_entry(conn: &Connection, input: &JournalEntryInput, kind: &s
             line.memo.as_deref().unwrap_or(""),
             line.supplier_id,
             line.customer_id,
-            line.foreign.map(|f| f as i64),
+            line.foreign.and_then(piastres),
         ])?;
     }
     Ok(entry_id)
