@@ -8,6 +8,7 @@ import type { Quotation } from "../../shared/books/quotations";
 import type { Statement } from "../../shared/books/settlements";
 import { setDigitStyle } from "../../shared/digits";
 import { importTemplate } from "../../shared/import-template";
+import { type Label, labelsHtml } from "../../shared/labels";
 import { type Lang, type ReportTable, reportA4, reportSheet } from "../../shared/report-tables";
 import { type ReadSheet, decodeCsv, parseCsv, readXlsxAsync } from "../../shared/spreadsheet-read";
 import { xlsx } from "../../shared/xlsx";
@@ -142,6 +143,28 @@ export async function tauriPrintA4(request: A4Request): Promise<Saved> {
   try {
     await printFrame(html);
     return { ok: true, value: { saved: null } };
+  } catch (error) {
+    console.error(error);
+    return { ok: false, code: "printer_failed", message: String(error) };
+  }
+}
+
+/**
+ * Prints barcode labels (#114): on a roll, straight to the label printer this PC chose, one page
+ * per label at the label's size; on A4 sticker sheets, or with no printer chosen, through the
+ * print dialog.
+ */
+export async function tauriPrintLabels(labels: Label[]): Promise<Result<null>> {
+  const { documentLanguage, digits, labels: settings } = await desktop<Preferences>("preferences");
+  setDigitStyle(digits);
+  const html = labelsHtml(labels, settings.layout, documentLanguage, await embeddedFont());
+  try {
+    if (settings.layout.kind === "roll" && settings.printer) {
+      const sent = await desktop<Result<null>>("printLabelsTo", html, settings.printer, settings.layout.widthMm, settings.layout.heightMm);
+      return sent;
+    }
+    await printFrame(html);
+    return { ok: true, value: null };
   } catch (error) {
     console.error(error);
     return { ok: false, code: "printer_failed", message: String(error) };

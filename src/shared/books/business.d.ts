@@ -5,7 +5,7 @@ import type { LicenceLimits, ReadOnlyReason } from "./licence/licence";
 import type { EtaReceiptCredentials, EtaReceiptKind, EtaReceiptRow, EtaReceiptSettings, EtaReceiptSettingsInput } from "./eta/receipts-store";
 import type { BackupFile, BackupStatus } from "./backup";
 import type { Account, AccountChanges, IsoDate, JournalEntryInput, JournalLine, NewAccount, Piastres, TrialBalance } from "./ledger";
-import type { BasisPoints, Quantity, Item, ItemChanges, ItemInput, ScannedUnit, TaxCode } from "./items";
+import type { BasisPoints, Quantity, Item, ItemChanges, ItemInput, LabelItem, ScannedUnit, TaxCode } from "./items";
 import type { PricedPurchase, PurchaseInvoice, PurchaseLineInput, PurchaseInvoiceInput, Supplier, SupplierChanges, SupplierInput, SupplierAccount, PurchaseMoney } from "./purchases";
 import type { CreditNote, CreditNoteInput, InvoiceLineInput, PricedInvoice, ReceiptInvoiced, ReceiptInvoiceInput, SalesInvoice, SalesInvoiceInput, SalesInvoiceResult } from "./invoices";
 import type { SerialHistory, StockSerial } from "./serials";
@@ -113,6 +113,8 @@ export declare class Business {
     addItem(item: ItemInput): number;
     /** Changes an item; pass `pack: null` to remove its pack unit. */
     updateItem(id: number, changes: ItemChanges): void;
+    /** Each item's barcode labels, in the order asked; a unit without a barcode is given an in-store EAN-13. */
+    labelItems(itemIds: number[]): LabelItem[];
     /** Hides an item from lists and the till; its history stays. */
     deactivateItem(id: number): void;
     reactivateItem(id: number): void;

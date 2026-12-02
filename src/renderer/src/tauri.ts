@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type { DesktopApi } from "../../shared/api";
-import { tauriExportExcel, tauriOpenSpreadsheet, tauriPrintA4, tauriSaveImportTemplate } from "./tauri-files";
+import { tauriExportExcel, tauriOpenSpreadsheet, tauriPrintA4, tauriPrintLabels, tauriSaveImportTemplate } from "./tauri-files";
 import { tauriPrint } from "./tauri-print";
 
 /**
@@ -20,6 +20,7 @@ export function inTauri(): boolean {
 const HERE: Partial<DesktopApi> = {
   print: tauriPrint,
   printA4: tauriPrintA4,
+  printLabels: tauriPrintLabels,
   exportExcel: tauriExportExcel,
   openSpreadsheet: tauriOpenSpreadsheet,
   saveImportTemplate: tauriSaveImportTemplate,

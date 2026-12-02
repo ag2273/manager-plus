@@ -328,9 +328,15 @@ fn preferences(app: &AppHandle) -> Value {
     } else {
         json!({ "kind": "none" })
     };
+    let labels = if saved["labels"].is_object() {
+        saved["labels"].clone()
+    } else {
+        json!({ "printer": "", "layout": { "kind": "roll", "widthMm": 38, "heightMm": 25 } })
+    };
     json!({
         "theme": theme,
         "printer": printer,
+        "labels": labels,
         "screenLanguage": language(&saved["screenLanguage"]),
         "documentLanguage": language(&saved["documentLanguage"]),
         "digits": if saved["digits"].as_str() == Some("arabic") { "arabic" } else { "western" },
@@ -344,6 +350,9 @@ fn set_preferences(app: &AppHandle, changes: &Value) {
     }
     if changes["printer"].is_object() {
         next["printer"] = changes["printer"].clone();
+    }
+    if changes["labels"].is_object() {
+        next["labels"] = changes["labels"].clone();
     }
     for key in ["screenLanguage", "documentLanguage"] {
         if !changes[key].is_null() {
@@ -884,6 +893,21 @@ pub async fn desktop(
                 (Err(e), _) | (_, Err(e)) => Err(e),
             };
             result(saved)
+        }
+        "printLabelsTo" => {
+            let html: Result<String, _> = arg(&args, 0);
+            let printer: Result<String, _> = arg(&args, 1);
+            let width: Result<f64, _> = arg(&args, 2);
+            let height: Result<f64, _> = arg(&args, 3);
+            let printed = match (html, printer, width, height) {
+                (Ok(html), Ok(printer), Ok(width), Ok(height)) => {
+                    crate::files::print_labels(&app, &html, &printer, width, height)
+                        .await
+                        .map(|_| Value::Null)
+                }
+                (Err(e), ..) | (_, Err(e), ..) | (.., Err(e), _) | (.., Err(e)) => Err(e),
+            };
+            result(printed)
         }
         "printers" => json!(crate::printing::installed()),
         "printRaw" => {

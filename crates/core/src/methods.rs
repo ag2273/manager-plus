@@ -63,6 +63,7 @@ pub const BUSINESS_METHODS: &[&str] = &[
     "items",
     "addItem",
     "updateItem",
+    "labelItems",
     "deactivateItem",
     "reactivateItem",
     "findByBarcode",

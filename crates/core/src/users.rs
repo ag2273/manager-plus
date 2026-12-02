@@ -416,6 +416,7 @@ pub fn roles_for(method: &str) -> &'static [&'static str] {
         | "itemMovements"
         | "addItem"
         | "updateItem"
+        | "labelItems"
         | "deactivateItem"
         | "reactivateItem"
         | "transfers"
