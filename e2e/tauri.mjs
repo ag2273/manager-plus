@@ -156,6 +156,20 @@ try {
   await until(session, "the units in stock", () => document.querySelector("[aria-label='سيريالات الصنف في المخزن']")?.textContent.includes("DL-001"));
   check(true, "the Items screen lists a serialised item's units in stock with their warehouse");
 
+  // Barcode labels (#114): pick the item on the Items screen, and it gets an in-store barcode the till scans.
+  await run(session, () => document.querySelector("input[aria-label='اختيار: لابتوب ديل']").click());
+  await until(session, "the labels button", () => document.body.textContent.includes("طباعة ملصقات (1)"));
+  await run(session, click, "طباعة ملصقات (1)");
+  await until(session, "the labels panel", () => document.querySelector("form[aria-label='طباعة ملصقات الباركود']")?.textContent.includes("لابتوب ديل"));
+  const labelled = await run(session, async () => {
+    const item = (await window.api.call("items", [{ search: "لابتوب" }])).value[0].id;
+    const labels = await window.api.call("labelItems", [[item]]);
+    const barcode = labels.value[0].units[0].barcode;
+    const scanned = await window.api.call("findByBarcode", [barcode]);
+    return /^2\d{12}$/.test(barcode) && scanned.value?.itemId === item;
+  });
+  check(labelled === true, "an item picked for labels gets an in-store barcode that the till scans");
+
   // The till: open a shift, scan the item, take cash, and close with a Z report.
   await run(session, click, "شاشة البيع");
   await until(session, "the open-shift form", fill, "النقدية في الدرج عند البداية", "0");

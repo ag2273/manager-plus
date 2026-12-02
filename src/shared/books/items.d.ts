@@ -71,3 +71,18 @@ export type ScannedUnit = {
     /** A serialised item is added at the till by scanning each unit's serial, not its barcode. */
     serialised: boolean;
 };
+/** One unit's label: the base unit, or the pack unit. */
+export type LabelUnit = {
+    kind: "base" | "pack";
+    name: string;
+    barcode: string;
+    /** VAT-inclusive price of one of this unit. */
+    price: Piastres;
+};
+/** An item's labels: the base unit first, then its pack unit. */
+export type LabelItem = {
+    itemId: number;
+    nameAr: string;
+    nameEn: string;
+    units: LabelUnit[];
+};

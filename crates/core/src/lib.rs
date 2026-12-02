@@ -16,6 +16,7 @@ pub mod import;
 pub mod inventory;
 pub mod invoices;
 pub mod items;
+pub mod labels;
 pub mod ledger;
 pub mod licence;
 pub mod methods;

@@ -58,6 +58,7 @@ impl Business {
             "items" => json(self.items(&arg::<Option<_>>(args, 0)?.unwrap_or_default())?),
             "addItem" => json(self.add_item(&arg(args, 0)?)?),
             "updateItem" => json(self.update_item(arg(args, 0)?, &arg(args, 1)?)?),
+            "labelItems" => json(self.label_items(&arg::<Vec<i64>>(args, 0)?)?),
             "deactivateItem" => json(self.deactivate_item(arg(args, 0)?)?),
             "reactivateItem" => json(self.reactivate_item(arg(args, 0)?)?),
             "findByBarcode" => json(self.find_by_barcode(&arg::<String>(args, 0)?)?),

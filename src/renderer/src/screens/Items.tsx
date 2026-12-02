@@ -9,6 +9,7 @@ import { ar } from "../strings";
 import { ItemSerials, SerialLookup } from "./Serials";
 import { ImportPanel } from "./Import";
 import { FieldHelp } from "../help/Help";
+import { LabelsPanel } from "./Labels";
 
 type Filter = "active" | "inactive";
 
@@ -22,6 +23,8 @@ export function Items({ canImport }: { canImport: boolean }) {
   const [editing, setEditing] = useState<Item | "new" | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [labelling, setLabelling] = useState<Item[] | null>(null);
 
   const reload = useCallback(async () => {
     const result = await business.items({
@@ -71,7 +74,22 @@ export function Items({ canImport }: { canImport: boolean }) {
             {ar.import.open}
           </button>
         )}
+        <button
+          type="button"
+          className="btn"
+          disabled={picked.length === 0}
+          onClick={() => setLabelling(items.filter((i) => picked.includes(i.id)))}
+        >
+          {picked.length ? ar.labels.printCount(picked.length) : ar.labels.print}
+        </button>
       </header>
+      {labelling && (
+        <LabelsPanel
+          items={labelling}
+          onClose={() => setLabelling(null)}
+          onPrinted={() => void reload()}
+        />
+      )}
       {importing && <ImportPanel onClose={() => setImporting(false)} onImported={reload} />}
       {notice && (
         <div role="status" className="ok">
@@ -125,6 +143,14 @@ export function Items({ canImport }: { canImport: boolean }) {
           <table>
             <thead>
               <tr>
+                <th className="col-check">
+                  <input
+                    type="checkbox"
+                    aria-label={ar.labels.selectAll}
+                    checked={items.length > 0 && items.every((i) => picked.includes(i.id))}
+                    onChange={(e) => setPicked(e.target.checked ? items.map((i) => i.id) : [])}
+                  />
+                </th>
                 <th>{ar.items.item}</th>
                 <th className="col-barcode">{ar.items.barcode}</th>
                 <th className="col-unit">{ar.items.unit}</th>
@@ -141,6 +167,16 @@ export function Items({ canImport }: { canImport: boolean }) {
                   onClick={() => setEditing(i)}
                   onKeyDown={(e) => e.key === "Enter" && setEditing(i)}
                 >
+                  <td className="col-check" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      aria-label={`${ar.labels.select}: ${i.nameAr}`}
+                      checked={picked.includes(i.id)}
+                      onChange={(e) =>
+                        setPicked(e.target.checked ? [...picked, i.id] : picked.filter((p) => p !== i.id))
+                      }
+                    />
+                  </td>
                   <td>
                     <div className="stack">
                       <span className="strong">{i.nameAr}</span>

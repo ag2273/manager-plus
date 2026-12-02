@@ -6,6 +6,7 @@ import type { Lang, ReportTable } from "./report-tables";
 import type { ReadSheet } from "./spreadsheet-read";
 import type { Business, BusinessSettings } from "./books/business";
 import type { Credentials, User } from "./books/users";
+import { DEFAULT_LABEL_LAYOUT, type Label, type LabelLayout } from "./labels";
 
 export type { BusinessSettings, Credentials, User };
 
@@ -75,6 +76,7 @@ export const BUSINESS_METHODS = [
   "items",
   "addItem",
   "updateItem",
+  "labelItems",
   "deactivateItem",
   "reactivateItem",
   "findByBarcode",
@@ -178,17 +180,30 @@ export type PrinterSettings =
 
 export const NO_PRINTER: PrinterSettings = { kind: "none" };
 
+/** How this computer prints barcode labels: `printer` "" asks each time in the print dialog. */
+export type LabelSettings = { printer: string; layout: LabelLayout };
+
+export const DEFAULT_LABEL_SETTINGS: LabelSettings = { printer: "", layout: DEFAULT_LABEL_LAYOUT };
+
 /** Preferences of this computer, kept outside the business file. */
 export type Preferences = {
   theme: ThemeId;
   printer: PrinterSettings;
+  labels: LabelSettings;
   /** The language of the screens. */
   screenLanguage: "ar" | "en";
   /** The language of receipts, invoices, statements and report exports. */
   documentLanguage: "ar" | "en";
   digits: "western" | "arabic";
 };
-export const DEFAULT_PREFERENCES: Preferences = { theme: "calm", printer: NO_PRINTER, screenLanguage: "ar", documentLanguage: "ar", digits: "western" };
+export const DEFAULT_PREFERENCES: Preferences = {
+  theme: "calm",
+  printer: NO_PRINTER,
+  labels: DEFAULT_LABEL_SETTINGS,
+  screenLanguage: "ar",
+  documentLanguage: "ar",
+  digits: "western",
+};
 
 export type FileStatus = { path: string; syncFolder: string | null; openElsewhere: { host: string; at: string } | null };
 
@@ -239,6 +254,8 @@ export interface DesktopApi {
   printers(): Promise<string[]>;
   /** Prints on this computer's receipt printer. */
   print(request: PrintRequest): Promise<Result<null>>;
+  /** Prints barcode labels on this computer's label printer, or through the print dialog when none is set. */
+  printLabels(labels: Label[]): Promise<Result<null>>;
   /** Prints an A4 document through the system print dialog, or saves it as a PDF; `saved` is the PDF's path. */
   printA4(request: A4Request): Promise<Result<{ saved: string | null }>>;
   /** Saves a report as an Excel file; `saved` is its path, or null when cancelled. */
@@ -301,6 +318,7 @@ export const CHANNELS = {
   printers: "printer:list",
   print: "printer:print",
   printA4: "printer:a4",
+  printLabels: "printer:labels",
   exportExcel: "export:excel",
   openSpreadsheet: "import:open",
   saveImportTemplate: "import:template",

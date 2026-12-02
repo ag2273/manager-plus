@@ -99,6 +99,19 @@ pub async fn save_pdf(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// Prints the label page `html` straight to `printer`, one page per label of `width` × `height` mm.
+pub async fn print_labels(
+    app: &AppHandle,
+    html: &str,
+    printer: &str,
+    width: f64,
+    height: f64,
+) -> Result<(), BusinessError> {
+    pdf::print_to_printer(app, html, printer, width, height)
+        .await
+        .map_err(|e| BusinessError::new("printer_failed", e))
+}
+
 #[cfg(windows)]
 mod pdf {
     use std::path::Path;
@@ -109,9 +122,10 @@ mod pdf {
     use tauri::webview::PageLoadEvent;
     use tauri::{AppHandle, WebviewUrl, WebviewWindowBuilder};
     use webview2_com::Microsoft::Web::WebView2::Win32::{
-        ICoreWebView2Controller, ICoreWebView2Environment6, ICoreWebView2_2, ICoreWebView2_7,
+        ICoreWebView2Controller, ICoreWebView2Environment6, ICoreWebView2PrintSettings2,
+        ICoreWebView2_16, ICoreWebView2_2, ICoreWebView2_7, COREWEBVIEW2_PRINT_STATUS_SUCCEEDED,
     };
-    use webview2_com::PrintToPdfCompletedHandler;
+    use webview2_com::{PrintCompletedHandler, PrintToPdfCompletedHandler};
     use windows::core::{Interface, HSTRING};
 
     static PAGES: AtomicUsize = AtomicUsize::new(0);
@@ -126,8 +140,40 @@ mod pdf {
         .flatten()
     }
 
+    /// What WebView2 does with the loaded page.
+    enum Job {
+        /// An A4 PDF at this path.
+        Pdf(std::path::PathBuf),
+        /// Straight to this Windows printer, on pages this size in mm, with no margins.
+        Printer {
+            name: String,
+            width: f64,
+            height: f64,
+        },
+    }
+
     /// Loads the page in a hidden window and has WebView2 print it to `target` on A4.
     pub async fn print(app: &AppHandle, html: &str, target: &Path) -> Result<(), String> {
+        run(app, html, Job::Pdf(target.to_path_buf())).await
+    }
+
+    /// Loads the page in a hidden window and has WebView2 print it to `printer`, with no dialog.
+    pub async fn print_to_printer(
+        app: &AppHandle,
+        html: &str,
+        printer: &str,
+        width: f64,
+        height: f64,
+    ) -> Result<(), String> {
+        let job = Job::Printer {
+            name: printer.to_string(),
+            width,
+            height,
+        };
+        run(app, html, job).await
+    }
+
+    async fn run(app: &AppHandle, html: &str, job: Job) -> Result<(), String> {
         let n = PAGES.fetch_add(1, Ordering::Relaxed);
         let page =
             std::env::temp_dir().join(format!("manager-plus-a4-{}-{n}.html", std::process::id()));
@@ -138,12 +184,12 @@ mod pdf {
             1,
         );
         std::fs::write(&page, html).map_err(|e| e.to_string())?;
-        let done = render(app, &page, target, n).await;
+        let done = render(app, &page, job, n).await;
         let _ = std::fs::remove_file(&page);
         done
     }
 
-    async fn render(app: &AppHandle, page: &Path, target: &Path, n: usize) -> Result<(), String> {
+    async fn render(app: &AppHandle, page: &Path, job: Job, n: usize) -> Result<(), String> {
         let url = tauri::Url::from_file_path(page).map_err(|_| "bad page path".to_string())?;
         let (loaded, on_load) = mpsc::channel();
         let window =
@@ -163,19 +209,18 @@ mod pdf {
                 .await
                 .ok();
             let (done, on_done) = mpsc::channel::<Result<(), String>>();
-            let path = target.to_path_buf();
             window
                 .with_webview(move |webview| {
                     let failed = done.clone();
                     // SAFETY: COM calls on the webview's own thread, where `with_webview` runs this.
-                    if let Err(e) = unsafe { start(webview.controller(), &path, done) } {
+                    if let Err(e) = unsafe { start(webview.controller(), &job, done) } {
                         let _ = failed.send(Err(e.to_string()));
                     }
                 })
                 .map_err(|e| e.to_string())?;
             wait(on_done, 60)
                 .await
-                .ok_or("the PDF was not written in time")?
+                .ok_or("the page was not printed in time")?
         }
         .await;
         let _ = window.destroy();
@@ -184,7 +229,7 @@ mod pdf {
 
     unsafe fn start(
         controller: ICoreWebView2Controller,
-        path: &Path,
+        job: &Job,
         done: mpsc::Sender<Result<(), String>>,
     ) -> windows::core::Result<()> {
         let core = controller.CoreWebView2()?;
@@ -192,6 +237,36 @@ mod pdf {
         let settings = environment
             .cast::<ICoreWebView2Environment6>()?
             .CreatePrintSettings()?;
+        let path = match job {
+            Job::Pdf(path) => path,
+            Job::Printer {
+                name,
+                width,
+                height,
+            } => {
+                // Label sizes in inches, edge to edge: the page draws its own padding.
+                settings.SetPageWidth(width / 25.4)?;
+                settings.SetPageHeight(height / 25.4)?;
+                settings.SetMarginTop(0.0)?;
+                settings.SetMarginBottom(0.0)?;
+                settings.SetMarginLeft(0.0)?;
+                settings.SetMarginRight(0.0)?;
+                settings.SetShouldPrintBackgrounds(true)?;
+                settings.SetShouldPrintHeaderAndFooter(false)?;
+                settings
+                    .cast::<ICoreWebView2PrintSettings2>()?
+                    .SetPrinterName(&HSTRING::from(name.as_str()))?;
+                let handler = PrintCompletedHandler::create(Box::new(move |result, status| {
+                    let _ = done.send(match result {
+                        Ok(()) if status == COREWEBVIEW2_PRINT_STATUS_SUCCEEDED => Ok(()),
+                        Ok(()) => Err(format!("the printer did not take the labels ({status:?})")),
+                        Err(e) => Err(e.to_string()),
+                    });
+                    Ok(())
+                }));
+                return core.cast::<ICoreWebView2_16>()?.Print(&settings, &handler);
+            }
+        };
         // A4 in inches, with the page's own margins (14 mm by 12 mm).
         settings.SetPageWidth(8.27)?;
         settings.SetPageHeight(11.69)?;
@@ -225,5 +300,16 @@ mod pdf {
     /// PDFs come from WebView2; the Linux build exists for the end-to-end journeys.
     pub async fn print(_app: &AppHandle, _html: &str, _target: &Path) -> Result<(), String> {
         Err("PDF export is made by WebView2, on Windows".to_string())
+    }
+
+    /// Label printing goes through WebView2 too.
+    pub async fn print_to_printer(
+        _app: &AppHandle,
+        _html: &str,
+        _printer: &str,
+        _width: f64,
+        _height: f64,
+    ) -> Result<(), String> {
+        Err("Label printing is done by WebView2, on Windows".to_string())
     }
 }

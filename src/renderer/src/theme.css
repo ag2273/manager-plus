@@ -145,6 +145,7 @@ th.col-money { text-align: left; }
 .strong { font-weight: 500; }
 .small { font-size: 13px; }
 .col-barcode { width: 160px; }
+.col-check { width: 36px; }
 .col-unit { width: 180px; }
 .pill-tall { height: 44px; }
 tr.clickable { cursor: pointer; }

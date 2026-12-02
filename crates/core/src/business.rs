@@ -755,6 +755,13 @@ impl Business {
         })
     }
 
+    /** Each item's barcode labels, in the order asked; a unit without a barcode is given an in-store EAN-13. */
+    pub fn label_items(&self, item_ids: &[i64]) -> Result<Vec<crate::labels::LabelItem>> {
+        self.write("labelItems", json!({ "itemIds": item_ids }), None, |c| {
+            crate::labels::label_items(c, item_ids)
+        })
+    }
+
     pub fn find_by_barcode(&self, barcode: &str) -> Result<Option<ScannedUnit>> {
         self.read("findByBarcode", |c| items::find_by_barcode(c, barcode))
     }
