@@ -181,6 +181,7 @@ export function ScreenHelpPanel({ screen, onClose, onManual }: { screen: HelpScr
 }
 
 type Open = Pick<HelpHit, "kind" | "id">;
+type Section = "guides" | "screens" | "concepts" | "fields";
 
 function Article({ open, onGo }: { open: Open; onGo: (screen: HelpScreen) => void }) {
   const h = help();
@@ -237,10 +238,35 @@ export function HelpManual({ onGo }: { onGo: (screen: HelpScreen) => void }) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState<Open | null>(null);
   const hits = useMemo(() => searchHelp(h, query), [h, query]);
+  // Each part of the contents folds, so a long part never pushes the others (or the article) out of sight.
+  const [shown, setShown] = useState<Record<Section, boolean>>({ guides: true, screens: false, concepts: false, fields: false });
+  const article = useRef<HTMLElement>(null);
+
+  const choose = (o: Open) => {
+    setOpen(o);
+    // The contents and the article both stay in view (sticky); bring the article's top back if the page was scrolled past it.
+    const top = article.current?.getBoundingClientRect().top;
+    if (top !== undefined && top < 0) article.current?.scrollIntoView({ block: "start" });
+  };
+
+  const section = (key: Section, items: React.ReactNode[]) => (
+    <div className="help-toc-part">
+      <h3>
+        <button type="button" className="help-toc-toggle" aria-expanded={shown[key]} onClick={() => setShown({ ...shown, [key]: !shown[key] })}>
+          <span aria-hidden="true" className="help-toc-chevron">
+            ›
+          </span>
+          {h.sections[key]}
+          <span className="muted"> ({items.length})</span>
+        </button>
+      </h3>
+      {shown[key] && <ul>{items}</ul>}
+    </div>
+  );
 
   const link = (o: Open, title: string) => (
     <li key={`${o.kind}-${o.id}`}>
-      <button type="button" className="link" aria-current={open?.kind === o.kind && open.id === o.id ? "true" : undefined} onClick={() => setOpen(o)}>
+      <button type="button" className="link" aria-current={open?.kind === o.kind && open.id === o.id ? "true" : undefined} onClick={() => choose(o)}>
         {title}
       </button>
     </li>
@@ -270,18 +296,14 @@ export function HelpManual({ onGo }: { onGo: (screen: HelpScreen) => void }) {
             )
           ) : (
             <>
-              <h3>{h.sections.guides}</h3>
-              <ul>{h.guides.map((g) => link({ kind: "guide", id: g.id }, g.title))}</ul>
-              <h3>{h.sections.screens}</h3>
-              <ul>{(Object.keys(h.screens) as HelpScreen[]).map((id) => link({ kind: "screen", id }, h.screens[id].title))}</ul>
-              <h3>{h.sections.concepts}</h3>
-              <ul>{h.concepts.map((c) => link({ kind: "concept", id: c.id }, c.title))}</ul>
-              <h3>{h.sections.fields}</h3>
-              <ul>{(Object.keys(h.fields) as HelpField[]).map((id) => link({ kind: "field", id }, h.fieldNames[id]))}</ul>
+              {section("guides", h.guides.map((g) => link({ kind: "guide", id: g.id }, g.title)))}
+              {section("screens", (Object.keys(h.screens) as HelpScreen[]).map((id) => link({ kind: "screen", id }, h.screens[id].title)))}
+              {section("concepts", h.concepts.map((c) => link({ kind: "concept", id: c.id }, c.title)))}
+              {section("fields", (Object.keys(h.fields) as HelpField[]).map((id) => link({ kind: "field", id }, h.fieldNames[id])))}
             </>
           )}
         </nav>
-        <section className="card help-article">{open ? <Article open={open} onGo={onGo} /> : <p className="muted">{h.manualIntro}</p>}</section>
+        <section ref={article} className="card help-article">{open ? <Article open={open} onGo={onGo} /> : <p className="muted">{h.manualIntro}</p>}</section>
       </div>
     </>
   );
