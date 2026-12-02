@@ -21,7 +21,7 @@ ol.steps > li::before { content: counter(s); display: inline-grid; place-items: 
 .note { background: var(--soft); border-radius: 10px; padding: 12px 16px; margin: 16px 0; }
 figure { margin: 14px 0 4px; }
 figcaption { color: var(--muted); font-size: 13px; margin-top: 6px; }
-/* A drawing of Windows's "Windows protected your PC" box, not a screenshot. */
+/* The first box is a drawing of Windows's "Windows protected your PC" message; the second step uses a real screenshot. */
 .smartscreen { direction: ltr; text-align: left; background: var(--win-bg); color: #fff; font-family: "Segoe UI", Tahoma, sans-serif; padding: 28px 28px 20px; border-radius: 4px; max-width: 520px; }
 .smartscreen h3 { font-weight: 300; font-size: 26px; margin: 0 0 14px; }
 .smartscreen p { margin: 0 0 8px; font-size: 14px; }
@@ -31,6 +31,7 @@ figcaption { color: var(--muted); font-size: 13px; margin-top: 6px; }
 .smartscreen .buttons span { border: 2px solid #fff; padding: 4px 18px; font-size: 14px; }
 .smartscreen .hl { outline: 3px solid #ffd54a; outline-offset: 3px; border-radius: 2px; }
 .en { direction: ltr; text-align: left; }
+.shot { display: block; max-width: 100%; height: auto; border-radius: 4px; }
 code { background: var(--soft); padding: 1px 6px; border-radius: 4px; }
 </style>
 </head>
@@ -57,13 +58,8 @@ code { background: var(--soft); padding: 1px 6px; border-radius: 4px; }
 </li>
 <li><strong>اضغط Run anyway.</strong> هيظهر اسم الملف واسم الناشر «Unknown publisher»، وزرار جديد «Run anyway».
 <figure>
-<div class="smartscreen" role="img" aria-label="رسم توضيحي لزرار Run anyway">
-<h3>Windows protected your PC</h3>
-<p>Microsoft Defender SmartScreen prevented an unrecognized app from starting. Running this app might put your PC at risk.</p>
-<div class="details">App: Manager-Plus-Setup-1.0.0.exe<br>Publisher: Unknown publisher</div>
-<div class="buttons"><span class="hl">Run anyway</span><span>Don't run</span></div>
-</div>
-<figcaption>رسم توضيحي. اضغط «Run anyway».</figcaption>
+<img class="shot" src="smartscreen-run-anyway.png" width="542" height="511" alt="رسالة Windows protected your PC الحقيقية، وفيها اسم الملف و Unknown publisher وزرار Run anyway">
+<figcaption>صورة حقيقية من ويندوز. اضغط «Run anyway».</figcaption>
 </figure>
 </li>
 <li><strong>كمّل التثبيت:</strong> اختار اللغة والمكان (أو سيبه زي ما هو) واضغط «تثبيت». هيتعمل اختصار على سطح المكتب.</li>
@@ -80,13 +76,13 @@ code { background: var(--soft); padding: 1px 6px; border-radius: 4px; }
 <ol class="steps">
 <li><strong>Download</strong> <code>Manager-Plus-Setup-…exe</code> from the link you received and open it.</li>
 <li><strong>Windows says “Windows protected your PC”.</strong> That's expected: the app is new and not signed with a paid certificate, so Windows asks once. Click <strong>More info</strong> (see the first drawing above).</li>
-<li><strong>Click Run anyway.</strong> The publisher shows as “Unknown publisher” (see the second drawing above).</li>
+<li><strong>Click Run anyway.</strong> The publisher shows as “Unknown publisher” (see the screenshot above).</li>
 <li><strong>Finish the installer:</strong> pick the language and folder, or keep the defaults, and install. A desktop shortcut is made.</li>
 <li><strong>Open Manager+</strong> and create your business file. The first 14 days are a full trial; activate under Settings → Licence with your key.</li>
 </ol>
 <div class="note"><strong>Updates:</strong> the app looks for updates itself and shows them under Settings → Updates. It backs up your business file before installing, and installs only updates signed by us and released within your support plan; your installed version keeps working.</div>
 <div class="note"><strong>Uninstalling</strong> from Windows Settings → Apps never deletes your business files or backups.</div>
-<p style="color:var(--muted);font-size:13px">The blue boxes are drawings of Windows's message, not screenshots.</p>
+<p style="color:var(--muted);font-size:13px">The first blue box is a drawing of Windows's message; the second is a real screenshot.</p>
 </section>
 </main>
 </body>
