@@ -54,6 +54,8 @@ export type LowStockRow = {
         warehouseId: number;
         quantity: Quantity;
     }[];
+    /** Still expected from open purchase orders, in the same warehouses as `onHand`. */
+    incoming: Quantity;
 };
 export type ItemMovement = {
     id: number;

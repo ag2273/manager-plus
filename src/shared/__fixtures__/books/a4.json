@@ -1,4 +1,45 @@
 {
+  "supplier": {
+    "id": 1,
+    "name": "شركة المورد للشبكات",
+    "phone": "",
+    "taxRegistrationNumber": "123456789",
+    "currency": "EGP",
+    "withholdingCategoryId": null,
+    "active": true
+  },
+  "purchaseOrder": {
+    "id": 1,
+    "number": 1,
+    "date": "2026-11-22",
+    "supplierId": 1,
+    "supplierName": "شركة المورد للشبكات",
+    "warehouseId": 1,
+    "reference": "Q-88",
+    "notes": "التسليم خلال أسبوع",
+    "currency": "EGP",
+    "rate": 1000000,
+    "status": "open",
+    "preparedBy": "أيمن",
+    "net": 450000,
+    "vat": 63000,
+    "total": 513000,
+    "lines": [
+      {
+        "lineId": 1,
+        "itemId": 1,
+        "nameAr": "راوتر واي فاي 6",
+        "nameEn": "Wi-Fi 6 router",
+        "unit": "base",
+        "unitName": "قطعة",
+        "quantity": 5000,
+        "unitPrice": 90000,
+        "net": 450000,
+        "vatRate": 1400,
+        "vat": 63000
+      }
+    ]
+  },
   "settings": {
     "name": "شركة النور للكمبيوتر",
     "address": "الدقي، الجيزة",

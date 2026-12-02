@@ -2,6 +2,8 @@ import type { BusinessSettings } from "./books/business";
 import type { Customer } from "./books/customers";
 import type { CreditNote, SalesInvoice } from "./books/invoices";
 import type { Quotation } from "./books/quotations";
+import type { PurchaseOrder } from "./books/purchase-orders";
+import type { Supplier } from "./books/purchases";
 import type { Statement } from "./books/settlements";
 import { formatMoney } from "./money";
 import { lineName, type DocLang } from "./receipt";
@@ -50,6 +52,9 @@ const TEXT = {
     noteTotal: "إجمالي الإشعار",
     creditNote: "إشعار دائن",
     quotationNumber: "رقم العرض",
+    orderNumber: "رقم الأمر",
+    purchaseOrder: "أمر شراء",
+    reference: "المرجع",
     validUntil: "ساري حتى",
     quotation: "عرض سعر",
     deliveryNote: "إذن تسليم",
@@ -90,6 +95,9 @@ const TEXT = {
     noteTotal: "Credit note total",
     creditNote: "Credit note",
     quotationNumber: "Quotation no.",
+    orderNumber: "Order no.",
+    purchaseOrder: "Purchase order",
+    reference: "Reference",
     validUntil: "Valid until",
     quotation: "Quotation",
     deliveryNote: "Delivery note",
@@ -228,6 +236,42 @@ export function quotationA4(q: Quotation, settings: BusinessSettings, customer: 
     totals,
     words: amountInWords(q.total, lang),
     notes: q.notes,
+  };
+}
+
+/** A purchase order to send the supplier: prices before VAT, in the supplier's currency (#115). */
+export function purchaseOrderA4(o: PurchaseOrder, settings: BusinessSettings, supplier: Supplier, lang: DocLang = "ar"): A4Document {
+  const t = TEXT[lang];
+  const meta = [
+    { label: t.orderNumber, value: String(o.number) },
+    { label: t.date, value: o.date },
+  ];
+  if (o.reference) meta.push({ label: t.reference, value: o.reference });
+  const money = (amount: number) => (o.currency === "EGP" ? formatMoney(amount) : `${o.currency} ${formatMoney(amount)}`);
+  const withVat = o.vat > 0;
+  const totals: A4Document["totals"] = [{ label: t.netBeforeVat, value: money(o.net) }];
+  if (withVat) totals.push({ label: t.vat, value: money(o.vat) });
+  totals.push({ label: t.total, value: money(o.total), strong: true });
+  return {
+    lang,
+    shop: shopOf(settings),
+    title: t.purchaseOrder,
+    meta,
+    party: { label: t.addressee, name: supplier.name, address: "", taxRegistrationNumber: supplier.taxRegistrationNumber },
+    columns: lineColumns(lang, [0, 1, 2, 3, 4, 6, 7, 8]),
+    rows: o.lines.map((l, i) => [
+      String(i + 1),
+      lineName(l, lang),
+      l.unitName,
+      formatQuantity(l.quantity),
+      formatMoney(l.unitPrice),
+      formatMoney(l.net),
+      withVat ? `${formatMoney(l.vat)} (${rate(l.vatRate)})` : "",
+      formatMoney(l.net + l.vat),
+    ]),
+    totals,
+    words: o.currency === "EGP" ? amountInWords(o.total, lang) : "",
+    notes: o.notes,
   };
 }
 

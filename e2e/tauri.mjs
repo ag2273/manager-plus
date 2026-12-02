@@ -123,6 +123,22 @@ try {
   await until(session, "the purchases screen", () => document.body.textContent.includes("شركة الشبكات المتحدة"));
   check(true, "the Purchases screen lists the supplier");
 
+  // A purchase order (#115): it posts nothing, and its quantity shows as incoming.
+  const ordered = await run(session, async () => {
+    const supplier = (await window.api.call("suppliers", [])).value[0].id;
+    const item = (await window.api.call("items", [{ search: "راوتر" }])).value[0].id;
+    const main = (await window.api.call("warehouses", [])).value[0].id;
+    const saved = await window.api.call("savePurchaseOrder", [
+      { date: "2026-02-01", supplierId: supplier, warehouseId: main, reference: "Q-12", lines: [{ itemId: item, unit: "base", quantity: 4000, unitPrice: 100000 }] },
+    ]);
+    const incoming = await window.api.call("incomingStock", [item]);
+    return saved.ok && incoming.value.total === 4000;
+  });
+  check(ordered === true, "a purchase order saves through the Rust core and shows as incoming");
+  await run(session, click, "أوامر الشراء");
+  await until(session, "the purchase orders", () => document.querySelector("[aria-label='أوامر الشراء']")?.textContent.includes("Q-12"));
+  check(true, "the Purchases screen lists the open purchase order");
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;

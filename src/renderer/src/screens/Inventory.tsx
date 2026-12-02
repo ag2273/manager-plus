@@ -421,6 +421,7 @@ export function LowStockView({ warehouses, canChange }: { warehouses: Warehouse[
                 <th>{ar.inventory.item}</th>
                 <th className="col-money">{ar.inventory.minimum}</th>
                 <th className="col-money">{ar.inventory.onHand}</th>
+                <th className="col-money">{ar.purchaseOrders.incoming}</th>
                 <th>{ar.inventory.byWarehouse}</th>
               </tr>
             </thead>
@@ -430,6 +431,7 @@ export function LowStockView({ warehouses, canChange }: { warehouses: Warehouse[
                   <td>{r.nameAr}</td>
                   <td className="num">{formatQuantity(r.minQuantity)}</td>
                   <td className="num warn-text">{formatQuantity(r.onHand)}</td>
+                  <td className="num muted">{r.incoming > 0 && formatQuantity(r.incoming)}</td>
                   <td className="muted">{r.byWarehouse.map((w) => `${name(w.warehouseId)}: ${formatQuantity(w.quantity)}`).join(" · ")}</td>
                 </tr>
               ))}
@@ -447,10 +449,15 @@ export function MovementsView({ warehouses }: { warehouses: Warehouse[] }) {
   const [itemId, setItemId] = useState<number | "">("");
   const [warehouseId, setWarehouseId] = useState<number | "">("");
   const [rows, setRows] = useState<ItemMovement[]>([]);
+  const [incoming, setIncoming] = useState(0);
 
   useEffect(() => {
     if (itemId === "") return;
     void business.itemMovements(itemId, ...(warehouseId === "" ? [] : [warehouseId])).then((r) => r.ok && setRows(r.value));
+    void business.incomingStock(itemId).then((r) => {
+      if (!r.ok) return;
+      setIncoming(warehouseId === "" ? r.value.total : (r.value.byWarehouse.find((w) => w.warehouseId === warehouseId)?.quantity ?? 0));
+    });
   }, [itemId, warehouseId]);
 
   return (
@@ -464,6 +471,11 @@ export function MovementsView({ warehouses }: { warehouses: Warehouse[] }) {
       </div>
       {itemId !== "" && (
         <section className="table-card" aria-label={ar.warehouses.tabs.movements}>
+          {incoming > 0 && (
+            <p className="muted" role="note">
+              {ar.purchaseOrders.incomingNote(formatQuantity(incoming))}
+            </p>
+          )}
           {rows.length === 0 ? (
             <p className="muted empty">{ar.inventory.noMovements}</p>
           ) : (

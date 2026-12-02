@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
 import books from "./__fixtures__/books/a4.json";
-import { a4Html, creditNoteA4, deliveryNoteA4, invoiceA4, quotationA4, statementA4 } from "./a4";
+import { a4Html, creditNoteA4, deliveryNoteA4, invoiceA4, purchaseOrderA4, quotationA4, statementA4 } from "./a4";
 import type { CreditNote, SalesInvoice } from "./books/invoices";
 import type { Customer } from "./books/customers";
 import type { BusinessSettings } from "./books/business";
 import type { Quotation } from "./books/quotations";
+import type { PurchaseOrder } from "./books/purchase-orders";
+import type { Supplier } from "./books/purchases";
 import type { Statement } from "./books/settlements";
 
 /** What the Rust core answers for a company invoice, its credit note and a quotation (crates/core/tests/screen_fixtures.rs). */
@@ -71,5 +73,21 @@ describe("quotations and delivery notes", () => {
     expect(note.rows).toEqual([["1", "راوتر واي فاي 6", "قطعة", "2"]]);
     expect(note.totals).toEqual([]);
     expect(a4Html(note)).not.toContain("1,200.00");
+  });
+});
+
+describe("purchase orders", () => {
+  test("an order to a supplier shows their name, our reference and the priced lines", () => {
+    const doc = purchaseOrderA4(books.purchaseOrder as PurchaseOrder, settings, books.supplier as Supplier);
+    expect(doc.title).toBe("أمر شراء");
+    expect(doc.party?.name).toBe("شركة المورد للشبكات");
+    expect(doc.meta).toContainEqual({ label: "رقم الأمر", value: "1" });
+    expect(doc.meta).toContainEqual({ label: "المرجع", value: "Q-88" });
+    expect(doc.rows[0]).toEqual(["1", "راوتر واي فاي 6", "قطعة", "5", "900.00", "4,500.00", "630.00 (14%)", "5,130.00"]);
+    expect(doc.totals.at(-1)).toEqual({ label: "الإجمالي", value: "5,130.00", strong: true });
+    expect(doc.notes).toBe("التسليم خلال أسبوع");
+
+    const en = purchaseOrderA4(books.purchaseOrder as PurchaseOrder, settings, books.supplier as Supplier, "en");
+    expect(en.title).toBe("Purchase order");
   });
 });

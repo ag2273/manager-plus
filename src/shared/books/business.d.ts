@@ -26,6 +26,7 @@ import type { CashSaleInput, Discount, HeldSale, HeldSaleInput, SaleInput, SaleR
 import type { OpeningStockLine, StockOnHand, Transfer, TransferInput, Warehouse } from "./stock";
 import type { AuditEntry, NewUser, User, UserChanges } from "./users";
 import type { SetupStatus } from "./setup";
+import type { PurchaseOrder, PurchaseOrderInput } from "./purchase-orders";
 export type BusinessSettings = {
     name: string;
     address: string;
@@ -197,6 +198,17 @@ export declare class Business {
     postPurchaseInvoice(invoice: PurchaseInvoiceInput): number;
     /** Purchase invoices, newest first. */
     purchaseInvoices(): PurchaseInvoice[];
+    /** Saves a new purchase order, posting nothing; its number. */
+    savePurchaseOrder(order: PurchaseOrderInput): number;
+    /** Replaces an open purchase order's details and lines, keeping its number. */
+    updatePurchaseOrder(number: number, order: PurchaseOrderInput): void;
+    /** Cancels an open purchase order. */
+    cancelPurchaseOrder(number: number): void;
+    /** Purchase orders, newest first, cancelled ones too. */
+    purchaseOrders(): PurchaseOrder[];
+    findPurchaseOrder(number: number): PurchaseOrder;
+    /** What open purchase orders still expect of an item, by warehouse. */
+    incomingStock(itemId: number): StockOnHand;
     /** Turns serial tracking on or off for an item, with its warranty in months. */
     setItemSerials(itemId: number, settings: {
         serialised: boolean;
