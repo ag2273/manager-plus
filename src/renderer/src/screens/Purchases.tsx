@@ -3,6 +3,8 @@ import type { Item } from "../../../shared/books/items";
 import { CURRENCIES } from "../../../shared/currencies";
 import type { Currency, PricedPurchase, PurchaseInvoice, PurchaseLineInput, Supplier, SupplierAccount } from "../../../shared/books/purchases";
 import type { Warehouse } from "../../../shared/books/stock";
+import type { PurchaseOrder } from "../../../shared/books/purchase-orders";
+import { OrderList } from "./PurchaseOrders";
 import type { Result } from "../../../shared/api";
 import { formatMoney, parseMoney } from "../../../shared/money";
 import { formatQuantity, parseQuantity } from "../../../shared/quantity";
@@ -15,13 +17,16 @@ import { Shipments } from "./Shipments";
 import { formatRate, parseRate } from "../../../shared/rate";
 import { FieldHelp } from "../help/Help";
 
-type Tab = "invoice" | "invoices" | "shipments" | "suppliers" | "payment" | "statement" | "aging";
+type Tab = "invoice" | "invoices" | "order" | "orders" | "shipments" | "suppliers" | "payment" | "statement" | "aging";
 
 /** Supplier invoices into a warehouse, past invoices, and the supplier list. */
-export function Purchases({ canSeeBalances }: { canSeeBalances: boolean }) {
+export function Purchases({ canSeeBalances, canOrder }: { canSeeBalances: boolean; canOrder: boolean }) {
   const [tab, setTab] = useState<Tab>("invoice");
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const tabs: Tab[] = canSeeBalances ? ["invoice", "invoices", "shipments", "suppliers", "payment", "statement", "aging"] : ["invoice", "invoices", "suppliers"];
+  const [editingOrder, setEditingOrder] = useState<PurchaseOrder | null>(null);
+  const tabs: Tab[] = canSeeBalances
+    ? ["invoice", "invoices", "order", "orders", "shipments", "suppliers", "payment", "statement", "aging"]
+    : ["invoice", "invoices", ...(canOrder ? (["order"] as const) : []), "orders", "suppliers"];
 
   const reload = useCallback(async () => {
     const result = await business.suppliers();
@@ -42,13 +47,39 @@ export function Purchases({ canSeeBalances }: { canSeeBalances: boolean }) {
       </header>
       <div role="tablist" aria-label={ar.purchases.title} className="pills">
         {tabs.map((t) => (
-          <button key={t} type="button" role="tab" aria-selected={t === tab} className="pill" onClick={() => setTab(t)}>
+          <button
+            key={t}
+            type="button"
+            role="tab"
+            aria-selected={t === tab}
+            className="pill"
+            onClick={() => {
+              if (t === "order") setEditingOrder(null);
+              setTab(t);
+            }}
+          >
             {ar.purchases.tabs[t]}
           </button>
         ))}
       </div>
       {tab === "invoice" && <InvoiceForm suppliers={suppliers.filter((s) => s.active)} />}
       {tab === "invoices" && <InvoiceList suppliers={suppliers} />}
+      {tab === "order" && (
+        <InvoiceForm
+          key={editingOrder?.number ?? "new"}
+          suppliers={suppliers.filter((s) => s.active)}
+          order={{ editing: editingOrder, onSaved: () => setTab("orders") }}
+        />
+      )}
+      {tab === "orders" && (
+        <OrderList
+          canOrder={canOrder}
+          onEdit={(o) => {
+            setEditingOrder(o);
+            setTab("order");
+          }}
+        />
+      )}
       {tab === "shipments" && <Shipments suppliers={suppliers} />}
       {tab === "suppliers" && <SupplierList suppliers={suppliers} onChange={reload} canSeeBalances={canSeeBalances} />}
       {tab === "payment" && <PaymentForm kind="supplier" parties={suppliers} />}
@@ -75,15 +106,29 @@ function completeLines(lines: DraftLine[]): { index: number; line: PurchaseLineI
   return out;
 }
 
-function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
+/** An order being made or changed with the same form: the order to change, or null for a new one. */
+type OrderMode = { editing: PurchaseOrder | null; onSaved: () => void };
+
+const draftOf = (l: PurchaseOrder["lines"][number]): DraftLine => ({
+  itemId: l.itemId,
+  unit: l.unit,
+  quantity: formatQuantity(l.quantity),
+  unitPrice: formatMoney(l.unitPrice),
+  serials: "",
+});
+
+/** A supplier's invoice, posted into a warehouse; or, with `order`, a purchase order that posts nothing (#115). */
+function InvoiceForm({ suppliers, order }: { suppliers: Supplier[]; order?: OrderMode }) {
+  const editing = order?.editing ?? null;
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [supplierId, setSupplierId] = useState<number | "">("");
-  const [warehouseId, setWarehouseId] = useState<number | "">("");
-  const [date, setDate] = useState(today());
-  const [reference, setReference] = useState("");
-  const [rateText, setRateText] = useState("");
-  const [lines, setLines] = useState<DraftLine[]>([emptyLine()]);
+  const [supplierId, setSupplierId] = useState<number | "">(editing?.supplierId ?? "");
+  const [warehouseId, setWarehouseId] = useState<number | "">(editing?.warehouseId ?? "");
+  const [date, setDate] = useState(editing?.date ?? today());
+  const [reference, setReference] = useState(editing?.reference ?? "");
+  const [notes, setNotes] = useState(editing?.notes ?? "");
+  const [rateText, setRateText] = useState(editing && editing.currency !== "EGP" ? formatRate(editing.rate) : "");
+  const [lines, setLines] = useState<DraftLine[]>(editing ? editing.lines.map(draftOf) : [emptyLine()]);
   const supplier = suppliers.find((s) => s.id === supplierId);
   const foreign = supplier !== undefined && supplier.currency !== "EGP";
   const rate = foreign ? parseRate(rateText) : null;
@@ -151,7 +196,7 @@ function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
         setError(ar.errors["price_invalid"]!);
         return;
       }
-      out.push({ itemId: l.itemId, unit: l.unit, quantity, unitPrice, ...withSerials(l) });
+      out.push({ itemId: l.itemId, unit: l.unit, quantity, unitPrice, ...(order ? {} : withSerials(l)) });
     }
     if (supplierId === "") {
       setError(ar.errors["supplier_not_found"]!);
@@ -165,13 +210,21 @@ function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
       setError(ar.errors["rate_invalid"]!);
       return;
     }
+    const money = foreign && rate !== null ? { rate } : {};
+    if (order) {
+      const input = { date, supplierId, warehouseId, reference, notes, lines: out, ...money };
+      const saved: Result<unknown> = editing ? await business.updatePurchaseOrder(editing.number, input) : await business.savePurchaseOrder(input);
+      setError(errorText(saved));
+      if (saved.ok) order.onSaved();
+      return;
+    }
     const result: Result<number> = await business.postPurchaseInvoice({
       date,
       supplierId,
       warehouseId,
       reference,
       lines: out,
-      ...(foreign && rate !== null ? { rate } : {}),
+      ...money,
     });
     setError(errorText(result));
     if (result.ok) {
@@ -182,7 +235,12 @@ function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
   }
 
   return (
-    <form className="card" onSubmit={submit}>
+    <form className="card" onSubmit={submit} aria-label={order ? (editing ? ar.purchaseOrders.editTitle(editing.number) : ar.purchaseOrders.newTitle) : undefined}>
+      {order && (
+        <p className="muted small">
+          {editing ? ar.purchaseOrders.editTitle(editing.number) : ar.purchaseOrders.newTitle} · {ar.purchaseOrders.hint}
+        </p>
+      )}
       {error && (
         <div role="alert" className="error">
           {error}
@@ -220,9 +278,9 @@ function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
           <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </label>
         <label className="field narrow">
-          {ar.purchases.reference}
-          <FieldHelp field="purchaseReference" />
-          <input dir="ltr" value={reference} onChange={(e) => setReference(e.target.value)} />
+          {order ? ar.purchaseOrders.reference : ar.purchases.reference}
+          {!order && <FieldHelp field="purchaseReference" />}
+          <input dir="auto" value={reference} onChange={(e) => setReference(e.target.value)} />
         </label>
         {foreign && (
           <label className="field narrow">
@@ -287,7 +345,7 @@ function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
                 <td className="num">{row && formatMoney(row.net)}</td>
                 <td className="num muted">{row && formatMoney(row.vat)}</td>
               </tr>,
-              item?.serialised && (
+              !order && item?.serialised && (
                 <tr key={`${i}-serials`}>
                   <td colSpan={6}>
                     <SerialsField name={item.nameAr} value={l.serials} onChange={(serials, count) => setLine(i, { serials, unit: "base", quantity: String(count) })} />
@@ -331,9 +389,15 @@ function InvoiceForm({ suppliers }: { suppliers: Supplier[] }) {
           {ar.purchases.addLine}
         </button>
       </div>
+      {order && (
+        <label className="field">
+          {ar.purchaseOrders.notes}
+          <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
+        </label>
+      )}
       <div className="row">
         <button type="submit" className="btn btn-primary">
-          {ar.purchases.post}
+          {order ? ar.purchaseOrders.save : ar.purchases.post}
         </button>
       </div>
     </form>

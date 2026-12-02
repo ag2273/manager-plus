@@ -43,6 +43,12 @@
  },
  {
   "type": "index",
+  "name": "purchase_order_lines_item",
+  "tbl_name": "purchase_order_lines",
+  "sql": "CREATE INDEX purchase_order_lines_item ON purchase_order_lines (item_id)"
+ },
+ {
+  "type": "index",
   "name": "sales_receipt_payments_by_receipt",
   "tbl_name": "sales_receipt_payments",
   "sql": "CREATE INDEX sales_receipt_payments_by_receipt ON sales_receipt_payments (receipt_id)"
@@ -171,6 +177,12 @@
   "type": "index",
   "name": "sqlite_autoindex_payments_1",
   "tbl_name": "payments",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_purchase_orders_1",
+  "tbl_name": "purchase_orders",
   "sql": null
  },
  {
@@ -430,6 +442,18 @@
   "name": "purchase_invoices",
   "tbl_name": "purchase_invoices",
   "sql": "CREATE TABLE purchase_invoices (\n          id INTEGER PRIMARY KEY,\n          date TEXT NOT NULL,\n          supplier_id INTEGER NOT NULL REFERENCES suppliers (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          entry_id INTEGER NOT NULL REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        , currency TEXT NOT NULL DEFAULT 'EGP', rate INTEGER NOT NULL DEFAULT 1000000 CHECK (rate > 0)) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "purchase_order_lines",
+  "tbl_name": "purchase_order_lines",
+  "sql": "CREATE TABLE purchase_order_lines (\n          id INTEGER PRIMARY KEY,\n          order_id INTEGER NOT NULL REFERENCES purchase_orders (id),\n          item_id INTEGER NOT NULL REFERENCES items (id),\n          unit TEXT NOT NULL CHECK (unit IN ('base', 'pack')),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          unit_price INTEGER NOT NULL CHECK (unit_price >= 0),\n          net INTEGER NOT NULL,\n          vat_rate INTEGER NOT NULL,\n          vat INTEGER NOT NULL\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "purchase_orders",
+  "tbl_name": "purchase_orders",
+  "sql": "CREATE TABLE purchase_orders (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          supplier_id INTEGER NOT NULL REFERENCES suppliers (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          currency TEXT NOT NULL,\n          rate INTEGER NOT NULL CHECK (rate > 0),\n          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'cancelled')),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
  },
  {
   "type": "table",

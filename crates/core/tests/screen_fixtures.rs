@@ -91,7 +91,7 @@ fn main_warehouse(business: &Business) -> Value {
     call(business, "warehouses", json!([]))[0]["id"].clone()
 }
 
-/** An invoice to a company customer, its credit note, statement and a quotation, for the A4 documents. */
+/** An invoice to a company customer, its credit note, statement, a quotation and a purchase order, for the A4 documents. */
 #[test]
 fn a4_documents() {
     let business = open(&BusinessSettings {
@@ -133,9 +133,22 @@ fn a4_documents() {
         json!([{ "date": "2026-11-20", "validUntil": "2026-11-30", "customerId": customer, "reference": "RFQ-3", "notes": "",
                  "lines": [{ "itemId": router, "unit": "base", "quantity": 3_000, "unitPrice": 120_000 }] }]),
     );
+    let supplier = call(
+        &business,
+        "addSupplier",
+        json!([{ "name": "شركة المورد للشبكات", "phone": "", "taxRegistrationNumber": "123456789" }]),
+    );
+    call(
+        &business,
+        "savePurchaseOrder",
+        json!([{ "date": "2026-11-22", "supplierId": supplier, "warehouseId": main, "reference": "Q-88", "notes": "التسليم خلال أسبوع",
+                 "lines": [{ "itemId": router, "unit": "base", "quantity": 5_000, "unitPrice": 90_000 }] }]),
+    );
     keep(
         "a4",
         json!({
+            "supplier": call(&business, "suppliers", json!([]))[0].clone(),
+            "purchaseOrder": call(&business, "findPurchaseOrder", json!([1])),
             "settings": call(&business, "settings", json!([])),
             "customer": customer_row,
             "invoice": invoice,

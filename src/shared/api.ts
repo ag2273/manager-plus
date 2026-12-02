@@ -137,6 +137,12 @@ export const BUSINESS_METHODS = [
   "pricePurchase",
   "postPurchaseInvoice",
   "purchaseInvoices",
+  "savePurchaseOrder",
+  "updatePurchaseOrder",
+  "cancelPurchaseOrder",
+  "purchaseOrders",
+  "findPurchaseOrder",
+  "incomingStock",
   "postDebitNote",
   "postImportShipment",
   "saveQuotation",
@@ -220,6 +226,7 @@ export type A4Request = (
   | { kind: "creditNote"; number: number }
   | { kind: "quotation"; number: number }
   | { kind: "deliveryNote"; number: number }
+  | { kind: "purchaseOrder"; number: number }
   | { kind: "statement"; party: "customer" | "supplier"; id: number; from: string; to: string }
   | { kind: "report"; table: ReportTable }
 ) & { output: "pdf" | "print" };

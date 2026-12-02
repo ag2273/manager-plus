@@ -105,6 +105,14 @@ impl Business {
             )?),
             "postPurchaseInvoice" => json(self.post_purchase_invoice(&arg(args, 0)?)?),
             "purchaseInvoices" => json(self.purchase_invoices()?),
+            "savePurchaseOrder" => json(self.save_purchase_order(&arg(args, 0)?)?),
+            "updatePurchaseOrder" => {
+                json(self.update_purchase_order(arg(args, 0)?, &arg(args, 1)?)?)
+            }
+            "cancelPurchaseOrder" => json(self.cancel_purchase_order(arg(args, 0)?)?),
+            "purchaseOrders" => json(self.purchase_orders()?),
+            "findPurchaseOrder" => json(self.find_purchase_order(arg(args, 0)?)?),
+            "incomingStock" => json(self.incoming_stock(arg(args, 0)?)?),
             "postDebitNote" => json(self.post_debit_note(&arg(args, 0)?)?),
             "debitNotes" => json(self.debit_notes()?),
             "customers" => json(self.customers()?),
