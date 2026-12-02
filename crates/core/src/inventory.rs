@@ -88,6 +88,8 @@ pub struct LowStockRow {
     pub min_quantity: Quantity,
     pub on_hand: Quantity,
     pub by_warehouse: Vec<WarehouseQuantity>,
+    /** Still expected from open purchase orders, in the same warehouses as `on_hand`. */
+    pub incoming: Quantity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -451,7 +453,17 @@ pub fn low_stock(conn: &Connection, warehouse_id: Option<i64>) -> Result<Vec<Low
                 .map_or(0, |w| w.quantity),
         };
         if on_hand < min_quantity {
+            let expected = crate::purchase_orders::incoming_stock(conn, item_id)?;
+            let incoming = match warehouse_id {
+                None => expected.total,
+                Some(id) => expected
+                    .by_warehouse
+                    .iter()
+                    .find(|w| w.warehouse_id == id)
+                    .map_or(0, |w| w.quantity),
+            };
             rows.push(LowStockRow {
+                incoming,
                 item_id,
                 name_ar,
                 min_quantity,

@@ -57,9 +57,10 @@ const MIGRATIONS: &[Migration] = &[
     migration!(22, "0022"),
     migration!(23, "0023"),
     migration!(24, "0024"),
+    migration!(25, "0025"),
 ];
 
-pub const LATEST_SCHEMA_VERSION: i64 = 24;
+pub const LATEST_SCHEMA_VERSION: i64 = 25;
 
 /** Applies every migration newer than the file's schema version, all in one transaction. */
 pub fn migrate(conn: &mut Connection) -> Result<()> {

@@ -225,16 +225,25 @@ caption { caption-side: top; text-align: start; padding: 12px 14px 4px; font-wei
 .help-dot[aria-expanded="true"] { border-color: var(--accent); }
 .field:has(> .help-dot) { position: relative; }
 .field > .help-dot { position: absolute; top: -2px; inset-inline-end: 0; }
-.help-note { display: block; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: 13px; font-weight: 400; line-height: 1.6; }
+/* The field note floats over the form (placed by FieldHelp), so opening it never moves the layout. */
+.help-note { position: fixed; z-index: 1000; display: block; box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); font-size: 13px; font-weight: 400; line-height: 1.6; white-space: normal; text-align: start; pointer-events: auto; }
 .help-open { align-self: flex-end; margin-bottom: 8px; }
 .help-panel { margin-bottom: 16px; }
 .help-panel .row { justify-content: space-between; }
 .help-points, .help-steps { margin: 0; padding-inline-start: 20px; line-height: 1.8; }
 .help-manual { display: grid; grid-template-columns: minmax(200px, 280px) 1fr; gap: 16px; align-items: start; }
-.help-toc ul { list-style: none; margin: 0 0 12px; padding: 0; line-height: 2; }
+/* The contents and the article stay in view while the page scrolls, each scrolling on its own. */
+.help-toc, .help-manual > .help-article { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; box-sizing: border-box; }
+.help-toc h3 { margin: 0; font-size: 15px; }
+.help-toc-part + .help-toc-part { border-top: 1px solid var(--line); }
+.help-toc-toggle { display: flex; align-items: center; gap: 6px; width: 100%; padding: 8px 0; border: 0; background: transparent; font-weight: 700; text-align: start; }
+.help-toc-chevron { display: inline-block; width: 12px; transition: transform 0.15s; }
+[dir="rtl"] .help-toc-chevron { transform: scaleX(-1); }
+.help-toc-toggle[aria-expanded="true"] .help-toc-chevron { transform: rotate(90deg); }
+.help-toc ul { list-style: none; margin: 0 0 8px; padding: 0; padding-inline-start: 18px; line-height: 2; }
 .help-toc button[aria-current] { font-weight: 700; }
 .help-article p { line-height: 1.8; }
-@media (max-width: 720px) { .help-manual { grid-template-columns: 1fr; } }
+@media (max-width: 720px) { .help-manual { grid-template-columns: 1fr; } .help-toc, .help-manual > .help-article { position: static; max-height: none; } }
 
 /* Settings: a side list of groups and the group in front of the user */
 .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }

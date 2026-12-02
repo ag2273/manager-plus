@@ -23,6 +23,7 @@ pub mod methods;
 pub mod migrations;
 pub mod money;
 pub mod num;
+pub mod purchase_orders;
 pub mod purchases;
 pub mod quotations;
 pub mod reports;

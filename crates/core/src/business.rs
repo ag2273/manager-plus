@@ -963,6 +963,59 @@ impl Business {
         })
     }
 
+    /** Saves a new purchase order, posting nothing; its number. */
+    pub fn save_purchase_order(
+        &self,
+        order: &crate::purchase_orders::PurchaseOrderInput,
+    ) -> Result<i64> {
+        let user_id = self.allow("savePurchaseOrder")?.id;
+        self.write("savePurchaseOrder", to_json(order), None, |c| {
+            crate::purchase_orders::save_purchase_order(c, order, user_id)
+        })
+    }
+
+    /** Replaces an open purchase order's details and lines, keeping its number. */
+    pub fn update_purchase_order(
+        &self,
+        number: i64,
+        order: &crate::purchase_orders::PurchaseOrderInput,
+    ) -> Result<()> {
+        self.write("updatePurchaseOrder", to_json(order), Some(number), |c| {
+            crate::purchase_orders::update_purchase_order(c, number, order)
+        })
+    }
+
+    /** Cancels an open purchase order. */
+    pub fn cancel_purchase_order(&self, number: i64) -> Result<()> {
+        self.write("cancelPurchaseOrder", Value::Null, Some(number), |c| {
+            crate::purchase_orders::cancel_purchase_order(c, number)
+        })
+    }
+
+    /** Purchase orders, newest first, cancelled ones too. */
+    pub fn purchase_orders(&self) -> Result<Vec<crate::purchase_orders::PurchaseOrder>> {
+        self.read(
+            "purchaseOrders",
+            crate::purchase_orders::list_purchase_orders,
+        )
+    }
+
+    pub fn find_purchase_order(
+        &self,
+        number: i64,
+    ) -> Result<crate::purchase_orders::PurchaseOrder> {
+        self.read("findPurchaseOrder", |c| {
+            crate::purchase_orders::find_purchase_order(c, number)
+        })
+    }
+
+    /** What open purchase orders still expect of an item, by warehouse. */
+    pub fn incoming_stock(&self, item_id: i64) -> Result<StockOnHand> {
+        self.read("incomingStock", |c| {
+            crate::purchase_orders::incoming_stock(c, item_id)
+        })
+    }
+
     /** Purchase invoices, newest first. */
     pub fn purchase_invoices(&self) -> Result<Vec<PurchaseInvoice>> {
         self.read("purchaseInvoices", purchases::list_purchase_invoices)

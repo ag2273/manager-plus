@@ -268,7 +268,7 @@ export function App() {
         )}
         {screen === "items" && <Items canImport={user.role === "manager"} />}
         {screen === "till" && <Till />}
-        {screen === "purchases" && <Purchases canSeeBalances={user.role === "manager" || user.role === "accountant"} />}
+        {screen === "purchases" && <Purchases canSeeBalances={user.role === "manager" || user.role === "accountant"} canOrder={user.role === "manager" || user.role === "accountant"} />}
         {screen === "customers" && <Customers keepsBooks={user.role === "manager" || user.role === "accountant"} />}
         {screen === "salesInvoices" && <SalesInvoices />}
         {screen === "warehouses" && <Warehouses canChange={user.role === "manager" || user.role === "storekeeper"} />}
