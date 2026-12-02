@@ -1121,6 +1121,14 @@ export const en: Strings = {
     documentLanguage: "Receipts, invoices and reports",
     digits: "Digits",
     digitStyles: { western: "Western (123)", arabic: "Arabic-Indic (١٢٣)" },
+    sections: {
+      appearance: { title: "Appearance and language", hint: "Theme, screen and document language, and digits, on this PC." },
+      printing: { title: "Printing", hint: "The thermal receipt printer on this PC." },
+      network: { title: "Network", hint: "Connecting the shop's other PCs to the business file over the local network." },
+      eta: { title: "E-invoice and e-receipt", hint: "The link with the Tax Authority's system for e-invoices and e-receipts." },
+      backup: { title: "Backup", hint: "The backup folder, backing up now, and restoring an earlier backup." },
+      licence: { title: "Licence and updates", hint: "The licence status and activating a key, the installed version and updates." },
+    },
   },
   themes: {
     calm: { name: "Calm blue", desc: "Default · neutral and easy on the eyes" },
