@@ -12,7 +12,7 @@ import { SetupBanner } from "./screens/Setup";
 import { Items } from "./screens/Items";
 import { Money } from "./screens/Money";
 import { Reports } from "./screens/Reports";
-import { Settings } from "./screens/Settings";
+import { Settings, SETTINGS_SECTIONS, type SettingsSection } from "./screens/Settings";
 import { SignIn } from "./screens/SignIn";
 import { Users } from "./screens/Users";
 import { Purchases } from "./screens/Purchases";
@@ -84,6 +84,26 @@ function FileWarning() {
   );
 }
 
+const SETTINGS_SECTION_KEY = "settings-section";
+
+/** The Settings group this PC showed last; a convenience only, so a blocked storage falls back to the first group. */
+function rememberedSettingsSection(): SettingsSection {
+  try {
+    const saved = localStorage.getItem(SETTINGS_SECTION_KEY);
+    return SETTINGS_SECTIONS.find((s) => s === saved) ?? "appearance";
+  } catch {
+    return "appearance";
+  }
+}
+
+function rememberSettingsSection(section: SettingsSection): void {
+  try {
+    localStorage.setItem(SETTINGS_SECTION_KEY, section);
+  } catch {
+    // Not remembered; Settings opens on the first group next time.
+  }
+}
+
 export function App() {
   const [open, setOpen] = useState<BusinessSettings | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -94,6 +114,7 @@ export function App() {
   const [languageKey, setLanguageKey] = useState("ar-western");
   const [serverLost, setServerLost] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>(rememberedSettingsSection);
 
   // F1 opens or closes the help for the screen in front of the user.
   useEffect(() => {
@@ -213,7 +234,13 @@ export function App() {
         </div>
       </nav>
       <main className="content">
-        <LicenceBanner key={screen} onActivate={() => setScreen("settings")} />
+        <LicenceBanner
+          key={screen}
+          onActivate={() => {
+            setSettingsSection("licence");
+            setScreen("settings");
+          }}
+        />
         {serverLost && (
           <div role="alert" className="error server-lost">
             {ar.errors["server_unreachable"]}{" "}
@@ -253,6 +280,11 @@ export function App() {
         {screen === "help" && <HelpManual onGo={setScreen} />}
         {screen === "settings" && (
           <Settings
+            section={settingsSection}
+            onSection={(section) => {
+              setSettingsSection(section);
+              rememberSettingsSection(section);
+            }}
             theme={theme}
             onTheme={chooseTheme}
             onLanguage={chooseLanguage}

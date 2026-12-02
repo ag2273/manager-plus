@@ -244,3 +244,14 @@ caption { caption-side: top; text-align: start; padding: 12px 14px 4px; font-wei
 .help-toc button[aria-current] { font-weight: 700; }
 .help-article p { line-height: 1.8; }
 @media (max-width: 720px) { .help-manual { grid-template-columns: 1fr; } .help-toc, .help-manual > .help-article { position: static; max-height: none; } }
+
+/* Settings: a side list of groups and the group in front of the user */
+.settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+.settings-nav { display: flex; flex-direction: column; gap: 4px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; position: sticky; top: 16px; }
+.settings-nav .nav-item { height: 40px; }
+.settings-pane { display: flex; flex-direction: column; gap: 16px; min-width: 0; max-width: 760px; }
+.settings-pane .printer-card { max-width: none; }
+@media (max-width: 860px) {
+  .settings-layout { grid-template-columns: 1fr; }
+  .settings-nav { position: static; flex-direction: row; flex-wrap: wrap; }
+}

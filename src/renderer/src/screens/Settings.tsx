@@ -11,29 +11,100 @@ import type { BusinessSettings } from "../../../shared/api";
 import { business, errorText } from "../api";
 import { ar, currentLanguage, locale } from "../strings";
 
-/** Appearance settings: the theme picker from the approved design. */
+/** The groups of Settings, in the order of the side list. */
+export const SETTINGS_SECTIONS = ["appearance", "printing", "network", "eta", "backup", "licence"] as const;
+export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
+/** The groups only a manager sees; backup also needs the PC that holds the business file. */
+const MANAGER_ONLY: readonly SettingsSection[] = ["eta", "backup"];
+
+/** Settings, split into groups: a side list of groups and the one group in front of the user. */
 export function Settings({
+  section,
+  onSection,
   theme,
   onTheme,
   onLanguage,
   isManager,
   onRestored,
 }: {
+  section: SettingsSection;
+  onSection: (section: SettingsSection) => void;
   theme: ThemeId;
   onTheme: (theme: ThemeId) => void;
   onLanguage: (p: Pick<Preferences, "screenLanguage" | "digits">) => void;
   isManager: boolean;
   onRestored: (settings: BusinessSettings) => void;
 }) {
+  const [local, setLocal] = useState<boolean | null>(null);
+  useEffect(() => {
+    void window.api.fileStatus().then((f) => setLocal(f !== null));
+  }, []);
+
+  const t = ar.settings.sections;
+  const shown = SETTINGS_SECTIONS.filter(
+    (s) => (isManager || !MANAGER_ONLY.includes(s)) && (s !== "backup" || local !== false),
+  );
+  const current = shown.includes(section) ? section : "appearance";
+
   return (
     <>
       <header className="screen-head">
         <div>
-          <h1>{ar.settings.appearance}</h1>
-          <span className="muted">{ar.settings.appearanceHint}</span>
+          <h1>{ar.nav.settings}</h1>
+          <span className="muted">{t[current].hint}</span>
         </div>
       </header>
-      <section aria-label={ar.settings.themes} className="themes">
+      <div className="settings-layout">
+        <nav className="settings-nav" aria-label={ar.nav.settings}>
+          {shown.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className="nav-item"
+              aria-current={s === current ? "page" : undefined}
+              onClick={() => onSection(s)}
+            >
+              {t[s].title}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-pane">
+          {current === "appearance" && (
+            <>
+              <ThemePicker theme={theme} onTheme={onTheme} />
+              <LanguageSetup onLanguage={onLanguage} />
+            </>
+          )}
+          {current === "printing" && <PrinterSetup />}
+          {current === "network" && <ServerSetup />}
+          {current === "eta" && (
+            <>
+              <EtaSetup />
+              <EtaReceiptSetup />
+            </>
+          )}
+          {current === "backup" && <BackupSetup onRestored={onRestored} />}
+          {current === "licence" && (
+            <>
+              <LicenceSetup />
+              <UpdateSetup isManager={isManager} />
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}
+
+/** The theme picker from the approved design. */
+function ThemePicker({ theme, onTheme }: { theme: ThemeId; onTheme: (theme: ThemeId) => void }) {
+  return (
+    <section aria-label={ar.settings.themes} className="card">
+      <div className="stack">
+        <h2>{ar.settings.appearance}</h2>
+        <span className="muted">{ar.settings.appearanceHint}</span>
+      </div>
+      <div className="themes">
         {THEMES.map((id) => (
           <button
             key={id}
@@ -71,16 +142,8 @@ export function Settings({
             {id === theme && <span className="badge">{ar.settings.inUse}</span>}
           </button>
         ))}
-      </section>
-      <LicenceSetup />
-      <UpdateSetup isManager={isManager} />
-      <LanguageSetup onLanguage={onLanguage} />
-      <PrinterSetup />
-      <ServerSetup />
-      {isManager && <BackupSetup onRestored={onRestored} />}
-      {isManager && <EtaSetup />}
-      {isManager && <EtaReceiptSetup />}
-    </>
+      </div>
+    </section>
   );
 }
 
