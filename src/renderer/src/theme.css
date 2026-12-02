@@ -225,7 +225,8 @@ caption { caption-side: top; text-align: start; padding: 12px 14px 4px; font-wei
 .help-dot[aria-expanded="true"] { border-color: var(--accent); }
 .field:has(> .help-dot) { position: relative; }
 .field > .help-dot { position: absolute; top: -2px; inset-inline-end: 0; }
-.help-note { display: block; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--soft); font-size: 13px; font-weight: 400; line-height: 1.6; }
+/* The field note floats over the form (placed by FieldHelp), so opening it never moves the layout. */
+.help-note { position: fixed; z-index: 1000; display: block; box-sizing: border-box; max-width: min(320px, calc(100vw - 16px)); padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.15); font-size: 13px; font-weight: 400; line-height: 1.6; white-space: normal; text-align: start; pointer-events: auto; }
 .help-open { align-self: flex-end; margin-bottom: 8px; }
 .help-panel { margin-bottom: 16px; }
 .help-panel .row { justify-content: space-between; }

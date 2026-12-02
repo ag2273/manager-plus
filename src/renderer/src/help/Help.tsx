@@ -1,40 +1,118 @@
-import { useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { help, searchHelp, type HelpField, type HelpHit, type HelpScreen } from "./index";
 import type { Guide } from "./types";
 
 /**
- * A "?" beside a field: what to enter there and why (#97, note 11, level 1). It sits inside the
- * field's label, so it is a span acting as a button: a real button would become the label's
- * control, and clicking the label's text would open the help instead of focusing the field.
+ * A "?" beside a field: what to enter there and why (#97, note 11, level 1). Hovering or focusing it
+ * shows the note as a tooltip; clicking it (or Enter/Space) pins it until a click outside, Esc, or
+ * another click. The note floats over the screen (fixed position, rendered on <body>) so opening it
+ * never moves the form. The "?" sits inside the field's label, so it is a span acting as a button:
+ * a real button would become the label's control, and clicking the label's text would open the help
+ * instead of focusing the field.
  */
 export function FieldHelp({ field }: { field: HelpField }) {
   const h = help();
-  const [open, setOpen] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const [hover, setHover] = useState(false);
+  const open = pinned || hover;
   const id = useId();
+  const dot = useRef<HTMLSpanElement>(null);
+  const note = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number; above: boolean } | null>(null);
+
   const toggle = (e: React.SyntheticEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setOpen(!open);
+    setPinned(!pinned);
   };
+
+  // Place the note under the "?" (above it when there is no room below), kept inside the window.
+  const place = useCallback(() => {
+    const d = dot.current?.getBoundingClientRect();
+    const n = note.current?.getBoundingClientRect();
+    if (!d || !n) return;
+    const gap = 6;
+    const margin = 8;
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const above = d.bottom + gap + n.height > vh - margin && d.top - gap - n.height >= margin;
+    const top = above ? d.top - gap - n.height : d.bottom + gap;
+    const centre = d.left + d.width / 2 - n.width / 2;
+    const left = Math.min(Math.max(centre, margin), vw - n.width - margin);
+    setPos({ top, left, above });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setPos(null);
+      return;
+    }
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [open, place]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setPinned(false);
+        setHover(false);
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (dot.current?.contains(t) || note.current?.contains(t)) return;
+      setPinned(false);
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onDown);
+    };
+  }, [open]);
+
   return (
     <>
       <span
+        ref={dot}
         role="button"
         tabIndex={0}
         className="help-dot"
         aria-label={h.fieldHelp(h.fieldNames[field])}
-        aria-expanded={open}
-        aria-controls={id}
+        aria-expanded={pinned}
+        aria-describedby={open ? id : undefined}
         onClick={toggle}
         onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && toggle(e)}
+        onMouseEnter={() => setHover(true)}
+        onMouseLeave={() => setHover(false)}
+        onFocus={() => setHover(true)}
+        onBlur={() => setHover(false)}
       >
         ?
       </span>
-      {open && (
-        <span id={id} role="note" className="help-note">
-          {h.fields[field]}
-        </span>
-      )}
+      {open &&
+        createPortal(
+          <span
+            ref={note}
+            id={id}
+            role="tooltip"
+            className="help-note"
+            data-above={pos?.above || undefined}
+            style={pos ? { top: pos.top, left: pos.left } : { top: 0, left: 0, visibility: "hidden" }}
+            onMouseEnter={() => setHover(true)}
+            onMouseLeave={() => setHover(false)}
+          >
+            {h.fields[field]}
+          </span>,
+          document.body,
+        )}
     </>
   );
 }
