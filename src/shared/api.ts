@@ -146,6 +146,7 @@ export const BUSINESS_METHODS = [
   "saveGoodsReceipt",
   "goodsReceipts",
   "findGoodsReceipt",
+  "invoiceGoodsReceipts",
   "receivedNotInvoiced",
   "postDebitNote",
   "postImportShipment",

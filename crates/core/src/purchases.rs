@@ -163,6 +163,8 @@ pub struct PurchaseInvoice {
     pub net: Piastres,
     pub vat: Piastres,
     pub total: Piastres,
+    /** The goods receipts it billed (#117); empty for a direct invoice. */
+    pub goods_receipts: Vec<i64>,
     pub lines: Vec<PostedPurchaseLine>,
 }
 
@@ -667,6 +669,7 @@ pub fn list_purchase_invoices(conn: &Connection) -> Result<Vec<PurchaseInvoice>>
                 net: 0,
                 vat: 0,
                 total: 0,
+                goods_receipts: Vec::new(),
                 lines: Vec::new(),
             })
         })?
@@ -698,7 +701,25 @@ pub fn list_purchase_invoices(conn: &Connection) -> Result<Vec<PurchaseInvoice>>
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for l in &mut invoice.lines {
                 l.serials = serials_on_line(conn, "purchase", invoice.id, l.line_id)?;
+                let received: Option<(i64, i64)> = conn
+                    .query_row(
+                        "SELECT g.receipt_id, g.id FROM purchase_invoice_receipt_lines x
+                           JOIN goods_receipt_lines g ON g.id = x.receipt_line_id WHERE x.purchase_line_id = ?",
+                        [l.line_id],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((receipt_id, receipt_line)) = received {
+                    l.serials = serials_on_line(conn, "goods_receipt", receipt_id, receipt_line)?;
+                }
             }
+            invoice.goods_receipts = conn
+                .prepare_cached(
+                    "SELECT r.number FROM goods_receipt_invoices x JOIN goods_receipts r ON r.id = x.receipt_id
+                      WHERE x.purchase_invoice_id = ? ORDER BY r.number",
+                )?
+                .query_map([invoice.id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
             invoice.net = invoice.lines.iter().map(|l| l.net).sum();
             invoice.vat = invoice.lines.iter().map(|l| l.vat).sum();
             invoice.total = invoice.net + invoice.vat;

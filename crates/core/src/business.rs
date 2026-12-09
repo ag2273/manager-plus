@@ -1038,6 +1038,17 @@ impl Business {
         })
     }
 
+    /** Posts a supplier's invoice for goods already received; the purchase invoice's id. */
+    pub fn invoice_goods_receipts(
+        &self,
+        invoice: &crate::goods_receipts::ReceiptInvoiceInput,
+    ) -> Result<i64> {
+        let user_id = self.allow("invoiceGoodsReceipts")?.id;
+        self.write("invoiceGoodsReceipts", to_json(invoice), None, |c| {
+            crate::goods_receipts::invoice_goods_receipts(c, invoice, user_id)
+        })
+    }
+
     /** Receipts in stock that no supplier invoice has billed yet. */
     pub fn received_not_invoiced(&self) -> Result<crate::goods_receipts::ReceivedNotInvoiced> {
         self.read(

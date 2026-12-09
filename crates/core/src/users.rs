@@ -391,7 +391,8 @@ pub fn roles_for(method: &str) -> &'static [&'static str] {
         | "savePurchaseOrder"
         | "updatePurchaseOrder"
         | "cancelPurchaseOrder"
-        | "receivedNotInvoiced" => BOOKS,
+        | "receivedNotInvoiced"
+        | "invoiceGoodsReceipts" => BOOKS,
         "taxCodes"
         | "vatRate"
         | "withholdingCategories"

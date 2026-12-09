@@ -13,6 +13,12 @@
  },
  {
   "type": "index",
+  "name": "goods_receipt_invoices_invoice",
+  "tbl_name": "goods_receipt_invoices",
+  "sql": "CREATE INDEX goods_receipt_invoices_invoice ON goods_receipt_invoices (purchase_invoice_id)"
+ },
+ {
+  "type": "index",
   "name": "goods_receipt_lines_order_line",
   "tbl_name": "goods_receipt_lines",
   "sql": "CREATE INDEX goods_receipt_lines_order_line ON goods_receipt_lines (order_line_id)"
@@ -199,6 +205,12 @@
  },
  {
   "type": "index",
+  "name": "sqlite_autoindex_purchase_invoice_receipt_lines_1",
+  "tbl_name": "purchase_invoice_receipt_lines",
+  "sql": null
+ },
+ {
+  "type": "index",
   "name": "sqlite_autoindex_purchase_orders_1",
   "tbl_name": "purchase_orders",
   "sql": null
@@ -379,6 +391,12 @@
  },
  {
   "type": "table",
+  "name": "goods_receipt_invoices",
+  "tbl_name": "goods_receipt_invoices",
+  "sql": "CREATE TABLE goods_receipt_invoices (\n          receipt_id INTEGER PRIMARY KEY REFERENCES goods_receipts (id),\n          purchase_invoice_id INTEGER NOT NULL REFERENCES purchase_invoices (id)\n        ) STRICT"
+ },
+ {
+  "type": "table",
   "name": "goods_receipt_lines",
   "tbl_name": "goods_receipt_lines",
   "sql": "CREATE TABLE goods_receipt_lines (\n          id INTEGER PRIMARY KEY,\n          receipt_id INTEGER NOT NULL REFERENCES goods_receipts (id),\n          order_line_id INTEGER NOT NULL REFERENCES purchase_order_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          value INTEGER NOT NULL CHECK (value >= 0)\n        ) STRICT"
@@ -466,6 +484,12 @@
   "name": "purchase_invoice_lines",
   "tbl_name": "purchase_invoice_lines",
   "sql": "CREATE TABLE purchase_invoice_lines (\n          id INTEGER PRIMARY KEY,\n          invoice_id INTEGER NOT NULL REFERENCES purchase_invoices (id),\n          item_id INTEGER NOT NULL REFERENCES items (id),\n          unit TEXT NOT NULL CHECK (unit IN ('base', 'pack')),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          unit_price INTEGER NOT NULL CHECK (unit_price >= 0),\n          net INTEGER NOT NULL,\n          vat_rate INTEGER NOT NULL,\n          vat INTEGER NOT NULL\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "purchase_invoice_receipt_lines",
+  "tbl_name": "purchase_invoice_receipt_lines",
+  "sql": "CREATE TABLE purchase_invoice_receipt_lines (\n          purchase_line_id INTEGER PRIMARY KEY REFERENCES purchase_invoice_lines (id),\n          receipt_line_id INTEGER NOT NULL UNIQUE REFERENCES goods_receipt_lines (id),\n          to_stock INTEGER NOT NULL,\n          to_cost_of_sales INTEGER NOT NULL\n        ) STRICT"
  },
  {
   "type": "table",

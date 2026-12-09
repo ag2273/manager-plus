@@ -133,6 +133,7 @@ pub const BUSINESS_METHODS: &[&str] = &[
     "saveGoodsReceipt",
     "goodsReceipts",
     "findGoodsReceipt",
+    "invoiceGoodsReceipts",
     "receivedNotInvoiced",
     "postDebitNote",
     "postImportShipment",

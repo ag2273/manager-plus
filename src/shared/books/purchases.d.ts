@@ -64,6 +64,8 @@ export type PurchaseInvoice = {
     /** What the invoice put on the supplier's account in EGP. */
     totalEgp: Piastres;
     postedBy: string;
+    /** The goods receipts it billed (#117); empty for a direct invoice. */
+    goodsReceipts: number[];
     lines: PostedPurchaseLine[];
 };
 /** What the business owes the supplier in their own currency, and what that stands at in EGP in the books. */

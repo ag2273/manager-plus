@@ -1,8 +1,11 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { GoodsReceipt, GoodsReceiptLineInput, ReceivedNotInvoiced } from "../../../shared/books/goods-receipts";
 import type { PurchaseOrder } from "../../../shared/books/purchase-orders";
 import type { Warehouse } from "../../../shared/books/stock";
-import { formatMoney } from "../../../shared/money";
+import { formatMoney, parseMoney } from "../../../shared/money";
+import { formatRate, parseRate } from "../../../shared/rate";
+import type { PricedPurchase, PurchaseLineInput } from "../../../shared/books/purchases";
+import type { Currency } from "../../../shared/books/currency";
 import { formatQuantity, parseQuantity } from "../../../shared/quantity";
 import { business, errorText, today } from "../api";
 import { ar } from "../strings";
@@ -147,27 +150,69 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
   const [receipts, setReceipts] = useState<GoodsReceipt[]>([]);
   const [pending, setPending] = useState<ReceivedNotInvoiced | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [invoicing, setInvoicing] = useState(false);
+  const [posted, setPosted] = useState(false);
   const { send, message } = useA4();
 
-  useEffect(() => {
-    void business.goodsReceipts().then((r) => r.ok && setReceipts(r.value));
-    if (canSeeValues) void business.receivedNotInvoiced().then((r) => r.ok && setPending(r.value));
+  const reload = useCallback(async () => {
+    const r = await business.goodsReceipts();
+    if (r.ok) setReceipts(r.value);
+    if (canSeeValues) {
+      const p = await business.receivedNotInvoiced();
+      if (p.ok) setPending(p.value);
+    }
   }, [canSeeValues]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const togglePick = (n: number) => setPicked(picked.includes(n) ? picked.filter((x) => x !== n) : [...picked, n]);
+  const chosen = receipts.filter((g) => picked.includes(g.number)).sort((a, b) => a.number - b.number);
 
   return (
     <>
+      {posted && (
+        <div role="status" className="ok">
+          {ar.goodsReceipts.posted}
+        </div>
+      )}
+      {invoicing && chosen.length > 0 && (
+        <ReceiptInvoiceForm
+          receipts={chosen}
+          onPosted={async () => {
+            setInvoicing(false);
+            setPicked([]);
+            setPosted(true);
+            await reload();
+          }}
+        />
+      )}
       {pending && (
         <section className="table-card" aria-label={ar.goodsReceipts.notInvoiced}>
           <h2>
             {ar.goodsReceipts.notInvoiced}: {formatMoney(pending.total)}
           </h2>
           <p className="muted small">{ar.goodsReceipts.notInvoicedHint}</p>
+          {picked.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setPosted(false);
+                setInvoicing(true);
+              }}
+            >
+              {ar.goodsReceipts.invoice(picked.length)}
+            </button>
+          )}
           {pending.rows.length === 0 ? (
             <p className="muted empty">{ar.goodsReceipts.notInvoicedNone}</p>
           ) : (
             <table>
               <thead>
                 <tr>
+                  <th className="col-check" />
                   <th className="col-type">{ar.goodsReceipts.number}</th>
                   <th className="col-type">{ar.purchases.date}</th>
                   <th className="col-type">{ar.goodsReceipts.order}</th>
@@ -178,6 +223,9 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
               <tbody>
                 {pending.rows.map((r) => (
                   <tr key={r.receiptNumber}>
+                    <td>
+                      <input type="checkbox" aria-label={ar.goodsReceipts.pick(r.receiptNumber)} checked={picked.includes(r.receiptNumber)} onChange={() => togglePick(r.receiptNumber)} />
+                    </td>
                     <td>{r.receiptNumber}</td>
                     <td className="muted">{r.date}</td>
                     <td>{r.orderNumber}</td>
@@ -225,7 +273,10 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
                     {g.reference}
                   </td>
                   {canSeeValues && <td className="num">{formatMoney(g.value)}</td>}
-                  <td className="muted">{g.receivedBy}</td>
+                  <td className="muted">
+                    {g.receivedBy}
+                    {g.invoiceId !== null && <span className="chip"> {ar.goodsReceipts.invoiced}</span>}
+                  </td>
                   <td>
                     <div className="actions">
                       <button type="button" className="btn btn-small" aria-expanded={open === g.id} onClick={() => setOpen(open === g.id ? null : g.id)}>
@@ -297,5 +348,150 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
         )}
       </section>
     </>
+  );
+}
+
+/**
+ * The supplier's invoice for picked receipts (#117): each line at the order price unless the
+ * invoice says otherwise. Net, VAT and totals come from the core.
+ */
+function ReceiptInvoiceForm({ receipts, onPosted }: { receipts: GoodsReceipt[]; onPosted: () => void | Promise<void> }) {
+  const currency = receipts[0]!.currency;
+  const foreign = currency !== "EGP";
+  const lines = receipts.flatMap((g) => g.lines);
+  const [date, setDate] = useState(today());
+  const [reference, setReference] = useState("");
+  const [rateText, setRateText] = useState(foreign ? formatRate(receipts[0]!.rate) : "");
+  const [prices, setPrices] = useState<Record<number, string>>(() => Object.fromEntries(lines.map((l) => [l.lineId, formatMoney(l.unitPrice).replace(/,/g, "")])));
+  const [priced, setPriced] = useState<PricedPurchase | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const rate = foreign ? parseRate(rateText) : null;
+
+  const priceOf = (lineId: number) => parseMoney(prices[lineId] ?? "");
+  const asPurchase = (): PurchaseLineInput[] | null => {
+    const out: PurchaseLineInput[] = [];
+    for (const l of lines) {
+      const unitPrice = priceOf(l.lineId);
+      if (unitPrice === null) return null;
+      out.push({ itemId: l.itemId, unit: l.unit, quantity: l.quantity, unitPrice });
+    }
+    return out;
+  };
+
+  useEffect(() => {
+    const purchase = asPurchase();
+    if (purchase === null || (foreign && rate === null)) {
+      setPriced(null);
+      return;
+    }
+    let stale = false;
+    const money = foreign && rate !== null ? { currency: currency as Currency, rate } : undefined;
+    void business.pricePurchase(date, purchase, money).then((r) => {
+      if (!stale) setPriced(r.ok ? r.value : null);
+    });
+    return () => {
+      stale = true;
+    };
+  }, [date, prices, rateText]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const changed = [];
+    for (const l of lines) {
+      const unitPrice = priceOf(l.lineId);
+      if (unitPrice === null) {
+        setError(ar.errors["price_invalid"]!);
+        return;
+      }
+      if (unitPrice !== l.unitPrice) changed.push({ lineId: l.lineId, unitPrice });
+    }
+    const result = await business.invoiceGoodsReceipts({
+      date,
+      receiptNumbers: receipts.map((g) => g.number),
+      reference,
+      ...(foreign && rate !== null ? { rate } : {}),
+      prices: changed,
+    });
+    if (!result.ok) {
+      setError(errorText(result));
+      return;
+    }
+    await onPosted();
+  }
+
+  return (
+    <form className="card" onSubmit={submit} aria-label={ar.goodsReceipts.invoiceTitle}>
+      <h2>
+        {ar.goodsReceipts.invoiceTitle}: {receipts[0]!.supplierName}
+      </h2>
+      <p className="muted small">
+        {ar.goodsReceipts.fromReceipts(receipts.map((g) => g.number).join("، "))} · {ar.goodsReceipts.invoiceHint}
+      </p>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <div className="form-row">
+        <label className="field narrow">
+          {ar.purchases.date}
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label className="field">
+          {ar.goodsReceipts.supplierInvoice}
+          <input dir="auto" value={reference} onChange={(e) => setReference(e.target.value)} />
+        </label>
+        {foreign && (
+          <label className="field narrow">
+            {ar.goodsReceipts.rate} ({currency})
+            <input dir="ltr" inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value)} />
+          </label>
+        )}
+      </div>
+      <table className="lines">
+        <thead>
+          <tr>
+            <th>{ar.purchases.item}</th>
+            <th className="col-type">{ar.purchases.unit}</th>
+            <th className="col-money">{ar.purchases.quantity}</th>
+            <th className="col-money">{ar.goodsReceipts.orderPrice}</th>
+            <th className="col-money">{ar.goodsReceipts.invoicePrice}</th>
+            <th className="col-money">{ar.purchases.net}</th>
+            <th className="col-money">{ar.purchases.vat}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l, i) => (
+            <tr key={l.lineId}>
+              <td>{l.nameAr}</td>
+              <td className="muted">{l.unitName}</td>
+              <td className="num">{formatQuantity(l.quantity)}</td>
+              <td className="num muted">{formatMoney(l.unitPrice)}</td>
+              <td>
+                <input
+                  dir="ltr"
+                  inputMode="decimal"
+                  aria-label={`${ar.goodsReceipts.invoicePrice}: ${l.nameAr}`}
+                  value={prices[l.lineId] ?? ""}
+                  onChange={(e) => setPrices({ ...prices, [l.lineId]: e.target.value })}
+                />
+              </td>
+              <td className="num">{priced?.lines[i] && formatMoney(priced.lines[i]!.net)}</td>
+              <td className="num">{priced?.lines[i] && formatMoney(priced.lines[i]!.vat)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {priced && (
+        <p className="totals">
+          {ar.purchases.net}: {formatMoney(priced.net)} · {ar.purchases.vat}: {formatMoney(priced.vat)} · {ar.purchases.totalWithVat}: {foreign && `${currency} `}
+          {formatMoney(priced.total)}
+          {foreign && ` (${formatMoney(priced.totalEgp)})`}
+        </p>
+      )}
+      <button type="submit" className="btn btn-primary">
+        {ar.goodsReceipts.post}
+      </button>
+    </form>
   );
 }
