@@ -2,6 +2,8 @@
 //! price (times its rate), posting Dr Stock, Cr Goods received not invoiced; the supplier is owed
 //! nothing until their invoice comes.
 
+use std::collections::HashMap;
+
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
@@ -10,8 +12,11 @@ use crate::dates::{assert_iso_date, IsoDate};
 use crate::error::{refuse, Result};
 use crate::items::{Quantity, ONE_BASE_UNIT};
 use crate::ledger::{post_journal_entry, JournalEntryInput, JournalLine, Piastres};
-use crate::num::mul_div_round;
+use crate::num::{mul_div_round, safe_int};
 use crate::purchase_orders::open_order;
+use crate::purchases::{
+    assert_postable, document_rate, find_supplier, price_purchase, PurchaseLineInput, PurchaseMoney,
+};
 use crate::serials::{receive_serials, serials_for, serials_on_line, Move};
 use crate::shares::next_number;
 use crate::stock::{
@@ -50,6 +55,34 @@ pub struct GoodsReceiptInput {
     pub lines: Vec<GoodsReceiptLineInput>,
 }
 
+/** A price on the supplier's invoice that differs from the order's, for one receipt line. */
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptPriceInput {
+    /** The goods receipt line. */
+    pub line_id: i64,
+    /** In the supplier's currency, VAT-exclusive, per unit of the line. */
+    pub unit_price: f64,
+}
+
+/** A supplier's invoice for goods already received (#117). */
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReceiptInvoiceInput {
+    pub date: IsoDate,
+    /** Uninvoiced receipts of one supplier. */
+    pub receipt_numbers: Vec<i64>,
+    /** The supplier's own invoice number. */
+    #[serde(default)]
+    pub reference: String,
+    /** EGP per unit of the supplier's currency, in millionths; required when they bill in another currency. */
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
+    /** Prices that differ from the order's; every other line is billed at the order price. */
+    #[serde(default)]
+    pub prices: Vec<ReceiptPriceInput>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoodsReceiptLine {
@@ -62,6 +95,8 @@ pub struct GoodsReceiptLine {
     pub unit_name: String,
     /** In thousandths of the line's unit. */
     pub quantity: Quantity,
+    /** The order's price per unit of the line, in the supplier's currency. */
+    pub unit_price: Piastres,
     /** In EGP, at the order's price and rate. */
     pub value: Piastres,
     pub serials: Vec<String>,
@@ -85,6 +120,8 @@ pub struct GoodsReceipt {
     pub received_by: String,
     /** In EGP. */
     pub value: Piastres,
+    /** The purchase invoice that billed it, once the supplier's invoice is in. */
+    pub invoice_id: Option<i64>,
     pub lines: Vec<GoodsReceiptLine>,
 }
 
@@ -264,7 +301,8 @@ pub fn save_goods_receipt(
 
 const SELECT: &str = "
   SELECT r.id, r.number, r.date, o.number, o.supplier_id, s.name, r.warehouse_id, w.name,
-         r.reference, r.notes, o.currency, r.rate, u.name
+         r.reference, r.notes, o.currency, r.rate, u.name,
+         (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id)
     FROM goods_receipts r
     JOIN purchase_orders o ON o.id = r.order_id
     JOIN suppliers s ON s.id = o.supplier_id
@@ -286,6 +324,7 @@ fn receipt_row(r: &Row) -> rusqlite::Result<GoodsReceipt> {
         currency: r.get(10)?,
         rate: r.get(11)?,
         received_by: r.get(12)?,
+        invoice_id: r.get(13)?,
         value: 0,
         lines: vec![],
     })
@@ -294,7 +333,7 @@ fn receipt_row(r: &Row) -> rusqlite::Result<GoodsReceipt> {
 fn with_lines(conn: &Connection, mut g: GoodsReceipt) -> Result<GoodsReceipt> {
     let lines: Vec<GoodsReceiptLine> = conn
         .prepare_cached(
-            "SELECT g.id, g.order_line_id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, g.quantity, g.value
+            "SELECT g.id, g.order_line_id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, g.quantity, l.unit_price, g.value
                FROM goods_receipt_lines g
                JOIN purchase_order_lines l ON l.id = g.order_line_id
                JOIN items i ON i.id = l.item_id
@@ -311,7 +350,8 @@ fn with_lines(conn: &Connection, mut g: GoodsReceipt) -> Result<GoodsReceipt> {
                 unit: r.get(5)?,
                 unit_name: r.get(6)?,
                 quantity: r.get(7)?,
-                value: r.get(8)?,
+                unit_price: r.get(8)?,
+                value: r.get(9)?,
                 serials: vec![],
             })
         })?
@@ -362,6 +402,7 @@ pub fn received_not_invoiced(conn: &Connection) -> Result<ReceivedNotInvoiced> {
                JOIN goods_receipt_lines g ON g.receipt_id = r.id
                JOIN purchase_orders o ON o.id = r.order_id
                JOIN suppliers s ON s.id = o.supplier_id
+              WHERE r.id NOT IN (SELECT receipt_id FROM goods_receipt_invoices)
               GROUP BY r.id HAVING SUM(g.value) > 0 ORDER BY r.number",
         )?
         .query_map([], |r| {
@@ -379,4 +420,254 @@ pub fn received_not_invoiced(conn: &Connection) -> Result<ReceivedNotInvoiced> {
         total: rows.iter().map(|r| r.value).sum(),
         rows,
     })
+}
+
+/** A receipt line as the supplier's invoice bills it. */
+struct Billed {
+    receipt_line_id: i64,
+    item_id: i64,
+    unit: String,
+    quantity: Quantity,
+    base_quantity: Quantity,
+    unit_price: Piastres,
+    value: Piastres,
+    warehouse_id: i64,
+}
+
+/**
+ * Posts a supplier's invoice for goods already received: Dr Goods received not invoiced (what the
+ * receipts put in stock), Dr Input VAT, Cr Payables. A price or rate that differs from the order's
+ * adjusts stock cost; the share of units already gone goes to cost of sales, as landed cost does.
+ */
+pub fn invoice_goods_receipts(
+    conn: &Connection,
+    input: &ReceiptInvoiceInput,
+    user_id: i64,
+) -> Result<i64> {
+    assert_iso_date(&input.date)?;
+    if input.receipt_numbers.is_empty() {
+        return refuse(
+            "invoice_needs_receipts",
+            "An invoice from receipts needs at least one receipt",
+        );
+    }
+    let mut supplier_id = None;
+    let mut receipts: Vec<(i64, i64)> = Vec::new();
+    for &number in &input.receipt_numbers {
+        let row: Option<(i64, i64, i64, Option<i64>)> = conn
+            .query_row(
+                "SELECT r.id, o.supplier_id, r.warehouse_id,
+                        (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id)
+                   FROM goods_receipts r JOIN purchase_orders o ON o.id = r.order_id WHERE r.number = ?",
+                [number],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        let Some((id, supplier, warehouse_id, invoiced)) = row else {
+            return refuse(
+                "goods_receipt_not_found",
+                format!("No goods receipt number {number}"),
+            );
+        };
+        if invoiced.is_some() || receipts.iter().any(|r| r.0 == id) {
+            return refuse(
+                "goods_receipt_invoiced",
+                format!("Goods receipt {number} is already invoiced"),
+            );
+        }
+        if supplier_id.is_some_and(|s| s != supplier) {
+            return refuse(
+                "receipt_supplier_differs",
+                "The receipts are from different suppliers",
+            );
+        }
+        supplier_id = Some(supplier);
+        receipts.push((id, warehouse_id));
+    }
+    let supplier = find_supplier(conn, supplier_id.expect("at least one receipt"))?;
+    assert_postable(&supplier)?;
+    let rate = document_rate(&supplier, input.rate)?;
+
+    let mut billed: Vec<Billed> = Vec::new();
+    for &(receipt_id, warehouse_id) in &receipts {
+        let rows: Vec<Billed> = conn
+            .prepare_cached(
+                "SELECT g.id, l.item_id, l.unit, g.quantity, g.base_quantity, l.unit_price, g.value
+                   FROM goods_receipt_lines g JOIN purchase_order_lines l ON l.id = g.order_line_id
+                  WHERE g.receipt_id = ? ORDER BY g.id",
+            )?
+            .query_map([receipt_id], |r| {
+                Ok(Billed {
+                    receipt_line_id: r.get(0)?,
+                    item_id: r.get(1)?,
+                    unit: r.get(2)?,
+                    quantity: r.get(3)?,
+                    base_quantity: r.get(4)?,
+                    unit_price: r.get(5)?,
+                    value: r.get(6)?,
+                    warehouse_id,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        billed.extend(rows);
+    }
+    for p in &input.prices {
+        let Some(line) = billed.iter_mut().find(|b| b.receipt_line_id == p.line_id) else {
+            return refuse(
+                "line_not_found",
+                format!("Line {} is not on these receipts", p.line_id),
+            );
+        };
+        line.unit_price = match safe_int(p.unit_price).filter(|v| *v >= 0) {
+            Some(v) => v,
+            None => {
+                return refuse(
+                    "price_invalid",
+                    format!("Unit price {} is not whole piastres", p.unit_price),
+                )
+            }
+        };
+    }
+
+    let lines: Vec<PurchaseLineInput> = billed
+        .iter()
+        .map(|b| PurchaseLineInput {
+            item_id: b.item_id,
+            unit: b.unit.clone(),
+            quantity: b.quantity as f64,
+            unit_price: b.unit_price as f64,
+            serials: None,
+        })
+        .collect();
+    let money = PurchaseMoney {
+        currency: supplier.currency.clone(),
+        rate: rate as f64,
+    };
+    let priced = price_purchase(conn, &input.date, &lines, Some(&money))?;
+    let total_egp = priced.net_egp + priced.vat_egp;
+    if total_egp == 0 {
+        return refuse("invoice_total_zero", "The invoice total is zero");
+    }
+
+    // The difference from what the receipts put in stock: units still held carry it, units gone
+    // since take their share to cost of sales.
+    let mut held: HashMap<i64, Quantity> = HashMap::new();
+    let mut split: Vec<(Piastres, Piastres)> = Vec::with_capacity(billed.len());
+    for (b, p) in billed.iter().zip(&priced.lines) {
+        let difference = p.net_egp - b.value;
+        let left = match held.get(&b.item_id) {
+            Some(&q) => q,
+            None => conn
+                .query_row(
+                    "SELECT COALESCE(SUM(quantity), 0) FROM stock_movements WHERE item_id = ?",
+                    [b.item_id],
+                    |r| r.get::<_, i64>(0),
+                )?
+                .max(0),
+        };
+        let in_stock = left.min(b.base_quantity);
+        held.insert(b.item_id, left - in_stock);
+        let to_stock = if in_stock == b.base_quantity {
+            difference
+        } else {
+            mul_div_round(difference, in_stock, b.base_quantity)
+        };
+        split.push((to_stock, difference - to_stock));
+    }
+    let to_stock: Piastres = split.iter().map(|s| s.0).sum();
+    let to_cost_of_sales: Piastres = split.iter().map(|s| s.1).sum();
+    let cleared: Piastres = billed.iter().map(|b| b.value).sum();
+
+    let mut journal = Vec::new();
+    if cleared > 0 {
+        journal.push(JournalLine::debit(
+            account_by_role(conn, "goods_received")?,
+            cleared,
+        ));
+    }
+    for (role, amount) in [
+        ("stock", to_stock),
+        ("cost_of_goods_sold", to_cost_of_sales),
+    ] {
+        match amount.signum() {
+            1 => journal.push(JournalLine::debit(account_by_role(conn, role)?, amount)),
+            -1 => journal.push(JournalLine::credit(account_by_role(conn, role)?, -amount)),
+            _ => {}
+        }
+    }
+    if priced.vat_egp > 0 {
+        journal.push(JournalLine::debit(
+            account_by_role(conn, "input_vat")?,
+            priced.vat_egp,
+        ));
+    }
+    journal.push(JournalLine {
+        supplier_id: Some(supplier.id),
+        foreign: (supplier.currency != "EGP").then_some((priced.net + priced.vat) as f64),
+        ..JournalLine::credit(account_by_role(conn, "payables")?, total_egp)
+    });
+    let reference = input.reference.trim();
+    let numbers = input
+        .receipt_numbers
+        .iter()
+        .map(|n| n.to_string())
+        .collect::<Vec<_>>()
+        .join("، ");
+    let suffix = if reference.is_empty() {
+        String::new()
+    } else {
+        format!(" رقم {reference}")
+    };
+    let entry_id = post_journal_entry(
+        conn,
+        &JournalEntryInput {
+            date: input.date.clone(),
+            memo: format!(
+                "فاتورة مشتريات {}{suffix} عن أذون الاستلام {numbers}",
+                supplier.name
+            ),
+            lines: journal,
+        },
+        "purchase_invoice",
+    )?;
+    conn.execute(
+        "INSERT INTO purchase_invoices (date, supplier_id, warehouse_id, reference, currency, rate, entry_id, user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![input.date, supplier.id, receipts[0].1, reference, supplier.currency, rate, entry_id, user_id],
+    )?;
+    let id = conn.last_insert_rowid();
+    for &(receipt_id, _) in &receipts {
+        conn.execute(
+            "INSERT INTO goods_receipt_invoices (receipt_id, purchase_invoice_id) VALUES (?, ?)",
+            params![receipt_id, id],
+        )?;
+    }
+    for ((b, p), &(to_stock, to_cost_of_sales)) in billed.iter().zip(&priced.lines).zip(&split) {
+        conn.execute(
+            "INSERT INTO purchase_invoice_lines (invoice_id, item_id, unit, quantity, unit_price, net, vat_rate, vat)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            params![id, p.line.item_id, p.line.unit, p.line.quantity, p.line.unit_price, p.line.net, p.line.vat_rate, p.line.vat],
+        )?;
+        conn.execute(
+            "INSERT INTO purchase_invoice_receipt_lines (purchase_line_id, receipt_line_id, to_stock, to_cost_of_sales)
+             VALUES (?, ?, ?, ?)",
+            params![conn.last_insert_rowid(), b.receipt_line_id, to_stock, to_cost_of_sales],
+        )?;
+        // A value-only movement: no units move, the units held carry the difference.
+        if to_stock != 0 {
+            insert_movement(
+                conn,
+                NewMovement {
+                    date: &input.date,
+                    item_id: b.item_id,
+                    warehouse_id: b.warehouse_id,
+                    quantity: 0,
+                    value: to_stock,
+                    source: "purchase",
+                    source_id: id,
+                },
+            )?;
+        }
+    }
+    Ok(id)
 }

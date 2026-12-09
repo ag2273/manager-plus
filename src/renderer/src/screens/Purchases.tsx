@@ -449,6 +449,11 @@ function InvoiceList({ suppliers }: { suppliers: Supplier[] }) {
                 <td>{name(inv.supplierId)}</td>
                 <td className="muted" dir="ltr">
                   {inv.reference}
+                  {inv.goodsReceipts.length > 0 && (
+                    <div className="small" dir="rtl">
+                      {ar.goodsReceipts.fromReceipts(inv.goodsReceipts.join("، "))}
+                    </div>
+                  )}
                 </td>
                 <td>{inv.lines.length}</td>
                 <td className="num">{formatMoney(inv.net)}</td>

@@ -116,6 +116,7 @@ impl Business {
             "saveGoodsReceipt" => json(self.save_goods_receipt(&arg(args, 0)?)?),
             "goodsReceipts" => json(self.goods_receipts()?),
             "findGoodsReceipt" => json(self.find_goods_receipt(arg(args, 0)?)?),
+            "invoiceGoodsReceipts" => json(self.invoice_goods_receipts(&arg(args, 0)?)?),
             "receivedNotInvoiced" => json(self.received_not_invoiced()?),
             "postDebitNote" => json(self.post_debit_note(&arg(args, 0)?)?),
             "debitNotes" => json(self.debit_notes()?),

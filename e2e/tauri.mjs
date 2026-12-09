@@ -152,6 +152,15 @@ try {
   await until(session, "the goods receipts", () => document.querySelector("[aria-label='أذون الاستلام']")?.textContent.includes("DN-5"));
   check(true, "the Purchases screen lists the goods receipt");
 
+  // The supplier's invoice for that receipt (#117) clears what was received and not invoiced.
+  const billed = await run(session, async () => {
+    const receipt = (await window.api.call("goodsReceipts", [])).value.find((g) => g.reference === "DN-5");
+    const posted = await window.api.call("invoiceGoodsReceipts", [{ date: "2026-02-04", receiptNumbers: [receipt.number], reference: "INV-80" }]);
+    const pending = await window.api.call("receivedNotInvoiced", []);
+    return posted.ok && pending.value.total === 0;
+  });
+  check(billed === true, "a supplier invoice from a goods receipt clears received-not-invoiced through the Rust core");
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;
