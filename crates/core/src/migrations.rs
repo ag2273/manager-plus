@@ -58,9 +58,10 @@ const MIGRATIONS: &[Migration] = &[
     migration!(23, "0023"),
     migration!(24, "0024"),
     migration!(25, "0025"),
+    migration!(26, "0026", goods_received_account),
 ];
 
-pub const LATEST_SCHEMA_VERSION: i64 = 25;
+pub const LATEST_SCHEMA_VERSION: i64 = 26;
 
 /** Applies every migration newer than the file's schema version, all in one transaction. */
 pub fn migrate(conn: &mut Connection) -> Result<()> {
@@ -162,6 +163,10 @@ fn add_role_accounts(conn: &Connection, roles: &[&str]) -> Result<()> {
 
 fn exchange_accounts(conn: &Connection) -> Result<()> {
     add_role_accounts(conn, &["exchange_gain", "exchange_loss"])
+}
+
+fn goods_received_account(conn: &Connection) -> Result<()> {
+    add_role_accounts(conn, &["goods_received"])
 }
 
 fn withholding(conn: &Connection) -> Result<()> {

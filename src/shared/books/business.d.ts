@@ -10,6 +10,7 @@ import type { PricedPurchase, PurchaseInvoice, PurchaseLineInput, PurchaseInvoic
 import type { CreditNote, CreditNoteInput, InvoiceLineInput, PricedInvoice, ReceiptInvoiced, ReceiptInvoiceInput, SalesInvoice, SalesInvoiceInput, SalesInvoiceResult } from "./invoices";
 import type { SerialHistory, StockSerial } from "./serials";
 import type { DebitNote, DebitNoteInput } from "./debit-notes";
+import type { GoodsReceipt, GoodsReceiptInput, ReceivedNotInvoiced } from "./goods-receipts";
 import type { ImportShipment, ImportShipmentInput } from "./shipments";
 import type { VatReturn } from "./vat-return";
 import type { ImportInput, ImportReport } from "./import";
@@ -209,6 +210,13 @@ export declare class Business {
     findPurchaseOrder(number: number): PurchaseOrder;
     /** What open purchase orders still expect of an item, by warehouse. */
     incomingStock(itemId: number): StockOnHand;
+    /** Takes goods in against an open purchase order; the receipt's number. */
+    saveGoodsReceipt(receipt: GoodsReceiptInput): number;
+    /** Goods receipts, newest first. */
+    goodsReceipts(): GoodsReceipt[];
+    findGoodsReceipt(number: number): GoodsReceipt;
+    /** Receipts in stock that no supplier invoice has billed yet. */
+    receivedNotInvoiced(): ReceivedNotInvoiced;
     /** Turns serial tracking on or off for an item, with its warranty in months. */
     setItemSerials(itemId: number, settings: {
         serialised: boolean;

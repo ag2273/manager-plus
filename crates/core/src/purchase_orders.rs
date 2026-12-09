@@ -49,6 +49,8 @@ pub struct PurchaseOrderLine {
     pub net: Piastres,
     pub vat_rate: BasisPoints,
     pub vat: Piastres,
+    /** Taken in on goods receipts so far, in thousandths of the line's unit. */
+    pub received: Quantity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -64,7 +66,10 @@ pub struct PurchaseOrder {
     pub notes: String,
     pub currency: String,
     pub rate: Rate,
-    /** "open" or "cancelled". */
+    /**
+     * "open", "partly_received" or "received" while open; once cancelled, "cancelled" if
+     * nothing came in, else "closed" (the rest was cancelled).
+     */
     pub status: String,
     pub prepared_by: String,
     /** In the order's currency. */
@@ -155,8 +160,8 @@ pub fn save_purchase_order(
     Ok(number)
 }
 
-/** The id of an open order, refusing a missing or closed one. */
-fn open_order(conn: &Connection, number: i64) -> Result<i64> {
+/** The id of an open order, refusing a missing, cancelled or fully received one. */
+pub fn open_order(conn: &Connection, number: i64) -> Result<i64> {
     let row: Option<(i64, String)> = conn
         .query_row(
             "SELECT id, status FROM purchase_orders WHERE number = ?",
@@ -173,9 +178,29 @@ fn open_order(conn: &Connection, number: i64) -> Result<i64> {
             "order_not_open",
             format!("Purchase order {number} is {status}"),
         ),
+        Some((id, _)) if still_expected(conn, id)? == 0 => refuse(
+            "order_not_open",
+            format!("Purchase order {number} is fully received"),
+        ),
         Some((id, _)) => Ok(id),
     }
 }
+
+/** Base units the order's lines still expect. */
+fn still_expected(conn: &Connection, order_id: i64) -> Result<Quantity> {
+    Ok(conn.query_row(
+        &format!("SELECT COALESCE(SUM(l.base_quantity - {RECEIVED_BASE}), 0) FROM purchase_order_lines l WHERE l.order_id = ?"),
+        [order_id],
+        |r| r.get(0),
+    )?)
+}
+
+/** What goods receipts have taken from order line `l`, in base units. */
+const RECEIVED_BASE: &str =
+    "(SELECT COALESCE(SUM(g.base_quantity), 0) FROM goods_receipt_lines g WHERE g.order_line_id = l.id)";
+/** The same, in the line's unit. */
+const RECEIVED: &str =
+    "(SELECT COALESCE(SUM(g.quantity), 0) FROM goods_receipt_lines g WHERE g.order_line_id = l.id)";
 
 /** Replaces an open order's details and lines, keeping its number. */
 pub fn update_purchase_order(
@@ -184,6 +209,17 @@ pub fn update_purchase_order(
     input: &PurchaseOrderInput,
 ) -> Result<()> {
     let id = open_order(conn, number)?;
+    let received: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM goods_receipts WHERE order_id = ?",
+        [id],
+        |r| r.get(0),
+    )?;
+    if received > 0 {
+        return refuse(
+            "order_has_receipts",
+            format!("Goods have been received on purchase order {number}"),
+        );
+    }
     let (currency, rate) = checked(conn, input)?;
     conn.execute(
         "UPDATE purchase_orders SET date = ?, supplier_id = ?, warehouse_id = ?, reference = ?, notes = ?, currency = ?, rate = ?
@@ -207,7 +243,7 @@ pub fn update_purchase_order(
     write_lines(conn, id, input, &money)
 }
 
-/** Cancels an open order: nothing more is expected from it. */
+/** Cancels an open order, or closes a part-received one: nothing more is expected from it. */
 pub fn cancel_purchase_order(conn: &Connection, number: i64) -> Result<()> {
     let id = open_order(conn, number)?;
     conn.execute(
@@ -247,13 +283,13 @@ fn order_row(r: &Row) -> rusqlite::Result<PurchaseOrder> {
 
 fn with_lines(conn: &Connection, mut o: PurchaseOrder) -> Result<PurchaseOrder> {
     o.lines = conn
-        .prepare_cached(
-            "SELECT l.id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, l.quantity, l.unit_price, l.net, l.vat_rate, l.vat
+        .prepare_cached(&format!(
+            "SELECT l.id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, l.quantity, l.unit_price, l.net, l.vat_rate, l.vat, {RECEIVED}
                FROM purchase_order_lines l
                JOIN items i ON i.id = l.item_id
                JOIN item_units u ON u.item_id = l.item_id AND u.kind = l.unit
-              WHERE l.order_id = ? ORDER BY l.id",
-        )?
+              WHERE l.order_id = ? ORDER BY l.id"
+        ))?
         .query_map([o.id], |r| {
             Ok(PurchaseOrderLine {
                 line_id: r.get(0)?,
@@ -267,9 +303,20 @@ fn with_lines(conn: &Connection, mut o: PurchaseOrder) -> Result<PurchaseOrder> 
                 net: r.get(8)?,
                 vat_rate: r.get(9)?,
                 vat: r.get(10)?,
+                received: r.get(11)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
+    let any = o.lines.iter().any(|l| l.received > 0);
+    let all = o.lines.iter().all(|l| l.received >= l.quantity);
+    o.status = match (o.status.as_str(), any, all) {
+        ("cancelled", true, _) => "closed",
+        ("cancelled", false, _) => "cancelled",
+        (_, true, true) => "received",
+        (_, true, false) => "partly_received",
+        _ => "open",
+    }
+    .into();
     o.net = o.lines.iter().map(|l| l.net).sum();
     o.vat = o.lines.iter().map(|l| l.vat).sum();
     o.total = o.net + o.vat;
@@ -302,10 +349,10 @@ pub fn find_purchase_order(conn: &Connection, number: i64) -> Result<PurchaseOrd
 pub fn incoming_stock(conn: &Connection, item_id: i64) -> Result<StockOnHand> {
     let by_warehouse: Vec<WarehouseQuantity> = conn
         .prepare_cached(
-            "SELECT o.warehouse_id, SUM(l.base_quantity)
+            &format!("SELECT o.warehouse_id, SUM(l.base_quantity - {RECEIVED_BASE})
                FROM purchase_order_lines l JOIN purchase_orders o ON o.id = l.order_id
               WHERE l.item_id = ? AND o.status = 'open'
-              GROUP BY o.warehouse_id ORDER BY o.warehouse_id",
+              GROUP BY o.warehouse_id HAVING SUM(l.base_quantity - {RECEIVED_BASE}) > 0 ORDER BY o.warehouse_id"),
         )?
         .query_map([item_id], |r| {
             Ok(WarehouseQuantity {

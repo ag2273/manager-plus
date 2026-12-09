@@ -143,6 +143,10 @@ export const BUSINESS_METHODS = [
   "purchaseOrders",
   "findPurchaseOrder",
   "incomingStock",
+  "saveGoodsReceipt",
+  "goodsReceipts",
+  "findGoodsReceipt",
+  "receivedNotInvoiced",
   "postDebitNote",
   "postImportShipment",
   "saveQuotation",
@@ -227,6 +231,7 @@ export type A4Request = (
   | { kind: "quotation"; number: number }
   | { kind: "deliveryNote"; number: number }
   | { kind: "purchaseOrder"; number: number }
+  | { kind: "goodsReceipt"; number: number }
   | { kind: "statement"; party: "customer" | "supplier"; id: number; from: string; to: string }
   | { kind: "report"; table: ReportTable }
 ) & { output: "pdf" | "print" };

@@ -13,6 +13,18 @@
  },
  {
   "type": "index",
+  "name": "goods_receipt_lines_order_line",
+  "tbl_name": "goods_receipt_lines",
+  "sql": "CREATE INDEX goods_receipt_lines_order_line ON goods_receipt_lines (order_line_id)"
+ },
+ {
+  "type": "index",
+  "name": "goods_receipts_order",
+  "tbl_name": "goods_receipts",
+  "sql": "CREATE INDEX goods_receipts_order ON goods_receipts (order_id)"
+ },
+ {
+  "type": "index",
   "name": "journal_entries_by_date",
   "tbl_name": "journal_entries",
   "sql": "CREATE INDEX journal_entries_by_date ON journal_entries (date)"
@@ -135,6 +147,12 @@
   "type": "index",
   "name": "sqlite_autoindex_expenses_1",
   "tbl_name": "expenses",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_goods_receipts_1",
+  "tbl_name": "goods_receipts",
   "sql": null
  },
  {
@@ -358,6 +376,18 @@
   "name": "expenses",
   "tbl_name": "expenses",
   "sql": "CREATE TABLE expenses (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          account_id INTEGER NOT NULL REFERENCES accounts (id),\n          amount INTEGER NOT NULL CHECK (amount > 0),\n          vat INTEGER NOT NULL CHECK (vat >= 0),\n          -- Paid from a money account, or owed to a supplier.\n          money_account_id INTEGER REFERENCES accounts (id),\n          supplier_id INTEGER REFERENCES suppliers (id),\n          memo TEXT NOT NULL,\n          entry_id INTEGER NOT NULL REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id),\n          CHECK ((money_account_id IS NULL) <> (supplier_id IS NULL))\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "goods_receipt_lines",
+  "tbl_name": "goods_receipt_lines",
+  "sql": "CREATE TABLE goods_receipt_lines (\n          id INTEGER PRIMARY KEY,\n          receipt_id INTEGER NOT NULL REFERENCES goods_receipts (id),\n          order_line_id INTEGER NOT NULL REFERENCES purchase_order_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          value INTEGER NOT NULL CHECK (value >= 0)\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "goods_receipts",
+  "tbl_name": "goods_receipts",
+  "sql": "CREATE TABLE goods_receipts (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          order_id INTEGER NOT NULL REFERENCES purchase_orders (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          rate INTEGER NOT NULL CHECK (rate > 0),\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
  },
  {
   "type": "table",

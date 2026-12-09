@@ -139,6 +139,19 @@ try {
   await until(session, "the purchase orders", () => document.querySelector("[aria-label='أوامر الشراء']")?.textContent.includes("Q-12"));
   check(true, "the Purchases screen lists the open purchase order");
 
+  // A goods receipt (#116): part of the order comes in, at the order's price, owing nothing yet.
+  const received = await run(session, async () => {
+    const order = (await window.api.call("purchaseOrders", [])).value.find((o) => o.reference === "Q-12");
+    const saved = await window.api.call("saveGoodsReceipt", [{ date: "2026-02-03", orderNumber: order.number, reference: "DN-5", lines: [{ lineId: order.lines[0].lineId, quantity: 1000 }] }]);
+    const incoming = await window.api.call("incomingStock", [order.lines[0].itemId]);
+    const pending = await window.api.call("receivedNotInvoiced", []);
+    return saved.ok && incoming.value.total === 3000 && pending.value.total === 100000;
+  });
+  check(received === true, "a goods receipt takes stock in against the order through the Rust core");
+  await run(session, click, "أذون الاستلام");
+  await until(session, "the goods receipts", () => document.querySelector("[aria-label='أذون الاستلام']")?.textContent.includes("DN-5"));
+  check(true, "the Purchases screen lists the goods receipt");
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;
