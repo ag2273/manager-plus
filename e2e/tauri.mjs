@@ -161,6 +161,21 @@ try {
   });
   check(billed === true, "a supplier invoice from a goods receipt clears received-not-invoiced through the Rust core");
 
+  // A return to the supplier before invoicing, and a voided receipt (#119): both put the quantity back on the order.
+  const sentBack = await run(session, async () => {
+    const order = (await window.api.call("purchaseOrders", [])).value.find((o) => o.reference === "Q-12");
+    const line = order.lines[0].lineId;
+    const first = await window.api.call("saveGoodsReceipt", [{ date: "2026-02-05", orderNumber: order.number, reference: "DN-6", lines: [{ lineId: line, quantity: 1000 }] }]);
+    const second = await window.api.call("saveGoodsReceipt", [{ date: "2026-02-05", orderNumber: order.number, reference: "DN-7", lines: [{ lineId: line, quantity: 1000 }] }]);
+    const firstLine = (await window.api.call("findGoodsReceipt", [first.value])).value.lines[0].lineId;
+    const returned = await window.api.call("returnGoodsReceipt", [{ date: "2026-02-06", receiptNumber: first.value, reason: "تالف", lines: [{ lineId: firstLine, quantity: 500 }] }]);
+    const voided = await window.api.call("voidGoodsReceipt", [second.value, "2026-02-06"]);
+    const incoming = await window.api.call("incomingStock", [order.lines[0].itemId]);
+    const pending = await window.api.call("receivedNotInvoiced", []);
+    return returned.ok && voided.ok && incoming.value.total === 2500 && pending.value.total === 50000;
+  });
+  check(sentBack === true, "a return to the supplier and a voided receipt go through the Rust core");
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;

@@ -15,6 +15,7 @@
     "receivedBy": "أيمن",
     "value": 270000,
     "invoiceId": null,
+    "voidedOn": null,
     "lines": [
       {
         "lineId": 1,
@@ -27,6 +28,8 @@
         "quantity": 3000,
         "unitPrice": 90000,
         "value": 270000,
+        "returned": 0,
+        "returnedValue": 0,
         "serials": []
       }
     ]

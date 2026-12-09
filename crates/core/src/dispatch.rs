@@ -118,6 +118,11 @@ impl Business {
             "findGoodsReceipt" => json(self.find_goods_receipt(arg(args, 0)?)?),
             "invoiceGoodsReceipts" => json(self.invoice_goods_receipts(&arg(args, 0)?)?),
             "receivedNotInvoiced" => json(self.received_not_invoiced()?),
+            "returnGoodsReceipt" => json(self.return_goods_receipt(&arg(args, 0)?)?),
+            "goodsReceiptReturns" => json(self.goods_receipt_returns()?),
+            "voidGoodsReceipt" => {
+                json(self.void_goods_receipt(arg(args, 0)?, &arg::<String>(args, 1)?)?)
+            }
             "postDebitNote" => json(self.post_debit_note(&arg(args, 0)?)?),
             "debitNotes" => json(self.debit_notes()?),
             "customers" => json(self.customers()?),

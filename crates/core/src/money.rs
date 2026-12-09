@@ -506,6 +506,16 @@ pub fn void_entry(conn: &Connection, entry_id: i64, date: &str) -> Result<i64> {
             format!("The void date {date} is before the entry's {entry_date}"),
         );
     }
+    reverse_entry(conn, entry_id, &memo, date)
+}
+
+/** Posts the reverse of an entry on `date` and marks it void; the reversal's id. */
+pub(crate) fn reverse_entry(
+    conn: &Connection,
+    entry_id: i64,
+    memo: &str,
+    date: &str,
+) -> Result<i64> {
     let reversed: Vec<JournalLine> = conn
         .prepare(
             "SELECT account_id, debit, credit, memo, supplier_id, customer_id, foreign_amount

@@ -25,6 +25,18 @@
  },
  {
   "type": "index",
+  "name": "goods_receipt_return_lines_line",
+  "tbl_name": "goods_receipt_return_lines",
+  "sql": "CREATE INDEX goods_receipt_return_lines_line ON goods_receipt_return_lines (receipt_line_id)"
+ },
+ {
+  "type": "index",
+  "name": "goods_receipt_returns_receipt",
+  "tbl_name": "goods_receipt_returns",
+  "sql": "CREATE INDEX goods_receipt_returns_receipt ON goods_receipt_returns (receipt_id)"
+ },
+ {
+  "type": "index",
   "name": "goods_receipts_order",
   "tbl_name": "goods_receipts",
   "sql": "CREATE INDEX goods_receipts_order ON goods_receipts (order_id)"
@@ -153,6 +165,12 @@
   "type": "index",
   "name": "sqlite_autoindex_expenses_1",
   "tbl_name": "expenses",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_goods_receipt_returns_1",
+  "tbl_name": "goods_receipt_returns",
   "sql": null
  },
  {
@@ -403,9 +421,21 @@
  },
  {
   "type": "table",
+  "name": "goods_receipt_return_lines",
+  "tbl_name": "goods_receipt_return_lines",
+  "sql": "CREATE TABLE goods_receipt_return_lines (\n          id INTEGER PRIMARY KEY,\n          return_id INTEGER NOT NULL REFERENCES goods_receipt_returns (id),\n          receipt_line_id INTEGER NOT NULL REFERENCES goods_receipt_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          value INTEGER NOT NULL CHECK (value >= 0)\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "goods_receipt_returns",
+  "tbl_name": "goods_receipt_returns",
+  "sql": "CREATE TABLE goods_receipt_returns (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          receipt_id INTEGER NOT NULL REFERENCES goods_receipts (id),\n          reason TEXT NOT NULL,\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
+ },
+ {
+  "type": "table",
   "name": "goods_receipts",
   "tbl_name": "goods_receipts",
-  "sql": "CREATE TABLE goods_receipts (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          order_id INTEGER NOT NULL REFERENCES purchase_orders (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          rate INTEGER NOT NULL CHECK (rate > 0),\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
+  "sql": "CREATE TABLE goods_receipts (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          order_id INTEGER NOT NULL REFERENCES purchase_orders (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          rate INTEGER NOT NULL CHECK (rate > 0),\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        , voided_on TEXT, void_entry_id INTEGER REFERENCES journal_entries (id)) STRICT"
  },
  {
   "type": "table",
@@ -682,5 +712,11 @@
   "name": "audit_log_no_update",
   "tbl_name": "audit_log",
   "sql": "CREATE TRIGGER audit_log_no_update BEFORE UPDATE ON audit_log\n          BEGIN SELECT RAISE(ABORT, 'audit log is append-only'); END"
+ },
+ {
+  "type": "view",
+  "name": "goods_receipt_kept",
+  "tbl_name": "goods_receipt_kept",
+  "sql": "CREATE VIEW goods_receipt_kept AS\n          SELECT g.id AS line_id, g.receipt_id, g.order_line_id,\n                 g.quantity - COALESCE(SUM(x.quantity), 0) AS quantity,\n                 g.base_quantity - COALESCE(SUM(x.base_quantity), 0) AS base_quantity,\n                 g.value - COALESCE(SUM(x.value), 0) AS value\n            FROM goods_receipt_lines g\n            JOIN goods_receipts r ON r.id = g.receipt_id AND r.voided_on IS NULL\n            LEFT JOIN goods_receipt_return_lines x ON x.receipt_line_id = g.id\n           GROUP BY g.id"
  }
 ]

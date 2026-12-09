@@ -12,20 +12,25 @@ use crate::dates::{assert_iso_date, IsoDate};
 use crate::error::{refuse, Result};
 use crate::items::{Quantity, ONE_BASE_UNIT};
 use crate::ledger::{post_journal_entry, JournalEntryInput, JournalLine, Piastres};
+use crate::money::reverse_entry;
 use crate::num::{mul_div_round, safe_int};
 use crate::purchase_orders::open_order;
 use crate::purchases::{
     assert_postable, document_rate, find_supplier, price_purchase, PurchaseLineInput, PurchaseMoney,
 };
-use crate::serials::{receive_serials, serials_for, serials_on_line, Move};
+use crate::serials::{issue_serials, receive_serials, serials_for, serials_on_line, Move};
 use crate::shares::next_number;
 use crate::stock::{
-    account_by_role, active_warehouse, assert_quantity, insert_movement, to_base_quantity,
+    account_by_role, active_warehouse, assert_quantity, held_in, insert_movement, to_base_quantity,
     NewMovement, UnitLine,
 };
 
 /** The stock movement and serial source of a receipt. */
 pub const SOURCE: &str = "goods_receipt";
+/** The stock movement, serial and journal source of a return note to the supplier. */
+pub const RETURN_SOURCE: &str = "goods_receipt_return";
+/** The stock movement and serial source of a voided receipt. */
+pub const VOID_SOURCE: &str = "goods_receipt_void";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -99,6 +104,10 @@ pub struct GoodsReceiptLine {
     pub unit_price: Piastres,
     /** In EGP, at the order's price and rate. */
     pub value: Piastres,
+    /** Sent back to the supplier on return notes, in thousandths of the line's unit. */
+    pub returned: Quantity,
+    /** What those returns took out of stock, in EGP. */
+    pub returned_value: Piastres,
     pub serials: Vec<String>,
 }
 
@@ -118,11 +127,73 @@ pub struct GoodsReceipt {
     pub currency: String,
     pub rate: Rate,
     pub received_by: String,
-    /** In EGP. */
+    /** In EGP, after returns. */
     pub value: Piastres,
     /** The purchase invoice that billed it, once the supplier's invoice is in. */
     pub invoice_id: Option<i64>,
+    /** Set once the receipt is undone by a reversal. */
+    pub voided_on: Option<IsoDate>,
     pub lines: Vec<GoodsReceiptLine>,
+}
+
+/** A line of a return note, against one goods receipt line. */
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReturnLineInput {
+    /** The goods receipt line. */
+    pub line_id: i64,
+    /** In thousandths of the line's unit. */
+    pub quantity: f64,
+    /** One per unit, for a serialised item; each received on that receipt. */
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serials: Option<Vec<String>>,
+}
+
+/** Goods sent back to the supplier from a receipt that is not invoiced yet (#119). */
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoodsReceiptReturnInput {
+    pub date: IsoDate,
+    pub receipt_number: i64,
+    #[serde(default)]
+    pub reason: String,
+    pub lines: Vec<ReturnLineInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoodsReceiptReturnLine {
+    /** The goods receipt line it takes from. */
+    pub receipt_line_id: i64,
+    pub item_id: i64,
+    pub name_ar: String,
+    pub name_en: String,
+    pub unit: String,
+    pub unit_name: String,
+    /** In thousandths of the line's unit. */
+    pub quantity: Quantity,
+    /** In EGP, at the receipt's cost. */
+    pub value: Piastres,
+    pub serials: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoodsReceiptReturn {
+    pub id: i64,
+    pub number: i64,
+    pub date: IsoDate,
+    pub receipt_number: i64,
+    pub order_number: i64,
+    pub supplier_id: i64,
+    pub supplier_name: String,
+    pub warehouse_id: i64,
+    pub warehouse_name: String,
+    pub reason: String,
+    pub returned_by: String,
+    /** In EGP. */
+    pub value: Piastres,
+    pub lines: Vec<GoodsReceiptReturnLine>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -156,7 +227,7 @@ fn order_line(conn: &Connection, order_id: i64, line_id: i64) -> Result<OrderLin
     let line = conn
         .query_row(
             "SELECT l.item_id, l.unit, l.quantity, l.unit_price,
-                    (SELECT COALESCE(SUM(g.quantity), 0) FROM goods_receipt_lines g WHERE g.order_line_id = l.id)
+                    (SELECT COALESCE(SUM(k.quantity), 0) FROM goods_receipt_kept k WHERE k.order_line_id = l.id)
                FROM purchase_order_lines l WHERE l.id = ? AND l.order_id = ?",
             params![line_id, order_id],
             |r| {
@@ -302,7 +373,7 @@ pub fn save_goods_receipt(
 const SELECT: &str = "
   SELECT r.id, r.number, r.date, o.number, o.supplier_id, s.name, r.warehouse_id, w.name,
          r.reference, r.notes, o.currency, r.rate, u.name,
-         (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id)
+         (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id), r.voided_on
     FROM goods_receipts r
     JOIN purchase_orders o ON o.id = r.order_id
     JOIN suppliers s ON s.id = o.supplier_id
@@ -325,6 +396,7 @@ fn receipt_row(r: &Row) -> rusqlite::Result<GoodsReceipt> {
         rate: r.get(11)?,
         received_by: r.get(12)?,
         invoice_id: r.get(13)?,
+        voided_on: r.get(14)?,
         value: 0,
         lines: vec![],
     })
@@ -333,7 +405,9 @@ fn receipt_row(r: &Row) -> rusqlite::Result<GoodsReceipt> {
 fn with_lines(conn: &Connection, mut g: GoodsReceipt) -> Result<GoodsReceipt> {
     let lines: Vec<GoodsReceiptLine> = conn
         .prepare_cached(
-            "SELECT g.id, g.order_line_id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, g.quantity, l.unit_price, g.value
+            "SELECT g.id, g.order_line_id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, g.quantity, l.unit_price, g.value,
+                    (SELECT COALESCE(SUM(x.quantity), 0) FROM goods_receipt_return_lines x WHERE x.receipt_line_id = g.id),
+                    (SELECT COALESCE(SUM(x.value), 0) FROM goods_receipt_return_lines x WHERE x.receipt_line_id = g.id)
                FROM goods_receipt_lines g
                JOIN purchase_order_lines l ON l.id = g.order_line_id
                JOIN items i ON i.id = l.item_id
@@ -352,6 +426,8 @@ fn with_lines(conn: &Connection, mut g: GoodsReceipt) -> Result<GoodsReceipt> {
                 quantity: r.get(7)?,
                 unit_price: r.get(8)?,
                 value: r.get(9)?,
+                returned: r.get(10)?,
+                returned_value: r.get(11)?,
                 serials: vec![],
             })
         })?
@@ -363,7 +439,7 @@ fn with_lines(conn: &Connection, mut g: GoodsReceipt) -> Result<GoodsReceipt> {
             Ok(l)
         })
         .collect::<Result<_>>()?;
-    g.value = g.lines.iter().map(|l| l.value).sum();
+    g.value = g.lines.iter().map(|l| l.value - l.returned_value).sum();
     Ok(g)
 }
 
@@ -399,7 +475,7 @@ pub fn received_not_invoiced(conn: &Connection) -> Result<ReceivedNotInvoiced> {
         .prepare(
             "SELECT r.number, r.date, o.number, o.supplier_id, s.name, SUM(g.value)
                FROM goods_receipts r
-               JOIN goods_receipt_lines g ON g.receipt_id = r.id
+               JOIN goods_receipt_kept g ON g.receipt_id = r.id
                JOIN purchase_orders o ON o.id = r.order_id
                JOIN suppliers s ON s.id = o.supplier_id
               WHERE r.id NOT IN (SELECT receipt_id FROM goods_receipt_invoices)
@@ -421,6 +497,9 @@ pub fn received_not_invoiced(conn: &Connection) -> Result<ReceivedNotInvoiced> {
         rows,
     })
 }
+
+/** A receipt's id, supplier, warehouse, invoice and void date. */
+type ReceiptToBill = (i64, i64, i64, Option<i64>, Option<String>);
 
 /** A receipt line as the supplier's invoice bills it. */
 struct Billed {
@@ -454,21 +533,27 @@ pub fn invoice_goods_receipts(
     let mut supplier_id = None;
     let mut receipts: Vec<(i64, i64)> = Vec::new();
     for &number in &input.receipt_numbers {
-        let row: Option<(i64, i64, i64, Option<i64>)> = conn
+        let row: Option<ReceiptToBill> = conn
             .query_row(
                 "SELECT r.id, o.supplier_id, r.warehouse_id,
-                        (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id)
+                        (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id), r.voided_on
                    FROM goods_receipts r JOIN purchase_orders o ON o.id = r.order_id WHERE r.number = ?",
                 [number],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?;
-        let Some((id, supplier, warehouse_id, invoiced)) = row else {
+        let Some((id, supplier, warehouse_id, invoiced, voided_on)) = row else {
             return refuse(
                 "goods_receipt_not_found",
                 format!("No goods receipt number {number}"),
             );
         };
+        if voided_on.is_some() {
+            return refuse(
+                "goods_receipt_voided",
+                format!("Goods receipt {number} is void"),
+            );
+        }
         if invoiced.is_some() || receipts.iter().any(|r| r.0 == id) {
             return refuse(
                 "goods_receipt_invoiced",
@@ -492,9 +577,9 @@ pub fn invoice_goods_receipts(
     for &(receipt_id, warehouse_id) in &receipts {
         let rows: Vec<Billed> = conn
             .prepare_cached(
-                "SELECT g.id, l.item_id, l.unit, g.quantity, g.base_quantity, l.unit_price, g.value
-                   FROM goods_receipt_lines g JOIN purchase_order_lines l ON l.id = g.order_line_id
-                  WHERE g.receipt_id = ? ORDER BY g.id",
+                "SELECT g.line_id, l.item_id, l.unit, g.quantity, g.base_quantity, l.unit_price, g.value
+                   FROM goods_receipt_kept g JOIN purchase_order_lines l ON l.id = g.order_line_id
+                  WHERE g.receipt_id = ? AND g.quantity > 0 ORDER BY g.line_id",
             )?
             .query_map([receipt_id], |r| {
                 Ok(Billed {
@@ -529,6 +614,12 @@ pub fn invoice_goods_receipts(
         };
     }
 
+    if billed.is_empty() {
+        return refuse(
+            "invoice_total_zero",
+            "Everything on these receipts went back",
+        );
+    }
     let lines: Vec<PurchaseLineInput> = billed
         .iter()
         .map(|b| PurchaseLineInput {
@@ -670,4 +761,374 @@ pub fn invoice_goods_receipts(
         }
     }
     Ok(id)
+}
+
+/** A receipt as a return note or a void finds it. */
+struct Standing {
+    id: i64,
+    date: IsoDate,
+    warehouse_id: i64,
+    order_number: i64,
+    supplier_name: String,
+    entry_id: Option<i64>,
+}
+
+/** A receipt that is neither void nor invoiced, refusing any other. */
+fn standing_receipt(conn: &Connection, number: i64) -> Result<Standing> {
+    let row: Option<(Standing, Option<String>, Option<i64>)> = conn
+        .query_row(
+            "SELECT r.id, r.date, r.warehouse_id, o.number, s.name, r.entry_id, r.voided_on,
+                    (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id)
+               FROM goods_receipts r JOIN purchase_orders o ON o.id = r.order_id
+               JOIN suppliers s ON s.id = o.supplier_id WHERE r.number = ?",
+            [number],
+            |r| {
+                Ok((
+                    Standing {
+                        id: r.get(0)?,
+                        date: r.get(1)?,
+                        warehouse_id: r.get(2)?,
+                        order_number: r.get(3)?,
+                        supplier_name: r.get(4)?,
+                        entry_id: r.get(5)?,
+                    },
+                    r.get(6)?,
+                    r.get(7)?,
+                ))
+            },
+        )
+        .optional()?;
+    match row {
+        None => refuse(
+            "goods_receipt_not_found",
+            format!("No goods receipt number {number}"),
+        ),
+        Some((_, Some(_), _)) => refuse(
+            "goods_receipt_voided",
+            format!("Goods receipt {number} is void"),
+        ),
+        Some((_, _, Some(_))) => refuse(
+            "goods_receipt_invoiced",
+            format!("Goods receipt {number} is already invoiced; use a debit note"),
+        ),
+        Some((receipt, None, None)) => Ok(receipt),
+    }
+}
+
+fn not_before(date: &str, receipt: &Standing) -> Result<()> {
+    if date < receipt.date.as_str() {
+        return refuse(
+            "date_range_invalid",
+            format!("The date {date} is before the receipt's {}", receipt.date),
+        );
+    }
+    Ok(())
+}
+
+/** What a receipt line still holds. */
+struct Kept {
+    item_id: i64,
+    unit: String,
+    quantity: Quantity,
+    base_quantity: Quantity,
+    value: Piastres,
+}
+
+/**
+ * Sends goods from a receipt the supplier has not invoiced back to them, at the receipt's cost:
+ * Dr Goods received not invoiced, Cr Stock. The quantity goes back on the order as not received
+ * (it stays cancelled on a closed order). The return note's number.
+ */
+pub fn return_goods_receipt(
+    conn: &Connection,
+    input: &GoodsReceiptReturnInput,
+    user_id: i64,
+) -> Result<i64> {
+    assert_iso_date(&input.date)?;
+    let receipt = standing_receipt(conn, input.receipt_number)?;
+    not_before(&input.date, &receipt)?;
+    if input.lines.is_empty() {
+        return refuse("return_needs_lines", "A return needs at least one line");
+    }
+    let number = next_number(conn, "goods_receipt_returns")?;
+    conn.execute(
+        "INSERT INTO goods_receipt_returns (number, date, receipt_id, reason, user_id) VALUES (?, ?, ?, ?, ?)",
+        params![number, input.date, receipt.id, input.reason.trim(), user_id],
+    )?;
+    let id = conn.last_insert_rowid();
+    let mut total: Piastres = 0;
+    for given in &input.lines {
+        let quantity = assert_quantity(given.quantity)?;
+        let kept = conn
+            .query_row(
+                "SELECT l.item_id, l.unit, k.quantity, k.base_quantity, k.value
+                   FROM goods_receipt_kept k JOIN purchase_order_lines l ON l.id = k.order_line_id
+                  WHERE k.line_id = ? AND k.receipt_id = ?",
+                params![given.line_id, receipt.id],
+                |r| {
+                    Ok(Kept {
+                        item_id: r.get(0)?,
+                        unit: r.get(1)?,
+                        quantity: r.get(2)?,
+                        base_quantity: r.get(3)?,
+                        value: r.get(4)?,
+                    })
+                },
+            )
+            .optional()?;
+        let Some(kept) = kept else {
+            return refuse(
+                "line_not_found",
+                format!("Line {} is not on this receipt", given.line_id),
+            );
+        };
+        if quantity > kept.quantity {
+            return refuse(
+                "return_exceeds_receipt",
+                format!(
+                    "Line {} has {} left to return",
+                    given.line_id, kept.quantity
+                ),
+            );
+        }
+        // The last of a line takes what is left, so the receipt's cost comes out exactly.
+        let (base_quantity, value) = if quantity == kept.quantity {
+            (kept.base_quantity, kept.value)
+        } else {
+            (
+                to_base_quantity(
+                    conn,
+                    &UnitLine {
+                        item_id: kept.item_id,
+                        unit: kept.unit.clone(),
+                        quantity: given.quantity,
+                        serials: None,
+                    },
+                )?,
+                mul_div_round(kept.value, quantity, kept.quantity),
+            )
+        };
+        if held_in(conn, kept.item_id, receipt.warehouse_id)? < base_quantity {
+            return refuse(
+                "stock_insufficient",
+                format!("Not enough of item {} in the warehouse", kept.item_id),
+            );
+        }
+        let serials = serials_for(conn, kept.item_id, base_quantity, given.serials.as_deref())?;
+        let on_receipt = serials_on_line(conn, SOURCE, receipt.id, given.line_id)?;
+        if let Some(stranger) = serials.iter().find(|s| !on_receipt.contains(s)) {
+            return refuse(
+                "serial_not_on_receipt",
+                format!("Serial {stranger} did not come in on this receipt"),
+            );
+        }
+        conn.execute(
+            "INSERT INTO goods_receipt_return_lines (return_id, receipt_line_id, quantity, base_quantity, value)
+             VALUES (?, ?, ?, ?, ?)",
+            params![id, given.line_id, quantity, base_quantity, value],
+        )?;
+        let line_id = conn.last_insert_rowid();
+        issue_serials(
+            conn,
+            kept.item_id,
+            &serials,
+            &Move {
+                date: &input.date,
+                warehouse_id: receipt.warehouse_id,
+                source: RETURN_SOURCE,
+                source_id: id,
+                line_id: Some(line_id),
+            },
+        )?;
+        insert_movement(
+            conn,
+            NewMovement {
+                date: &input.date,
+                item_id: kept.item_id,
+                warehouse_id: receipt.warehouse_id,
+                quantity: -base_quantity,
+                value: -value,
+                source: RETURN_SOURCE,
+                source_id: id,
+            },
+        )?;
+        total += value;
+    }
+    if total > 0 {
+        let entry_id = post_journal_entry(
+            conn,
+            &JournalEntryInput {
+                date: input.date.clone(),
+                memo: format!(
+                    "مرتجع {number} إلى {} من إذن استلام {} (أمر شراء {})",
+                    receipt.supplier_name, input.receipt_number, receipt.order_number
+                ),
+                lines: vec![
+                    JournalLine::debit(account_by_role(conn, "goods_received")?, total),
+                    JournalLine::credit(account_by_role(conn, "stock")?, total),
+                ],
+            },
+            RETURN_SOURCE,
+        )?;
+        conn.execute(
+            "UPDATE goods_receipt_returns SET entry_id = ? WHERE id = ?",
+            params![entry_id, id],
+        )?;
+    }
+    Ok(number)
+}
+
+/** Every return note to a supplier, newest first. */
+pub fn list_goods_receipt_returns(conn: &Connection) -> Result<Vec<GoodsReceiptReturn>> {
+    let notes: Vec<GoodsReceiptReturn> = conn
+        .prepare(
+            "SELECT n.id, n.number, n.date, r.number, o.number, o.supplier_id, s.name, r.warehouse_id, w.name, n.reason, u.name
+               FROM goods_receipt_returns n
+               JOIN goods_receipts r ON r.id = n.receipt_id
+               JOIN purchase_orders o ON o.id = r.order_id
+               JOIN suppliers s ON s.id = o.supplier_id
+               JOIN warehouses w ON w.id = r.warehouse_id
+               JOIN users u ON u.id = n.user_id
+              ORDER BY n.number DESC",
+        )?
+        .query_map([], |r| {
+            Ok(GoodsReceiptReturn {
+                id: r.get(0)?,
+                number: r.get(1)?,
+                date: r.get(2)?,
+                receipt_number: r.get(3)?,
+                order_number: r.get(4)?,
+                supplier_id: r.get(5)?,
+                supplier_name: r.get(6)?,
+                warehouse_id: r.get(7)?,
+                warehouse_name: r.get(8)?,
+                reason: r.get(9)?,
+                returned_by: r.get(10)?,
+                value: 0,
+                lines: vec![],
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    notes
+        .into_iter()
+        .map(|mut n| {
+            let lines: Vec<(i64, GoodsReceiptReturnLine)> = conn
+                .prepare_cached(
+                    "SELECT x.id, x.receipt_line_id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, x.quantity, x.value
+                       FROM goods_receipt_return_lines x
+                       JOIN goods_receipt_lines g ON g.id = x.receipt_line_id
+                       JOIN purchase_order_lines l ON l.id = g.order_line_id
+                       JOIN items i ON i.id = l.item_id
+                       JOIN item_units u ON u.item_id = l.item_id AND u.kind = l.unit
+                      WHERE x.return_id = ? ORDER BY x.id",
+                )?
+                .query_map([n.id], |r| {
+                    Ok((
+                        r.get(0)?,
+                        GoodsReceiptReturnLine {
+                            receipt_line_id: r.get(1)?,
+                            item_id: r.get(2)?,
+                            name_ar: r.get(3)?,
+                            name_en: r.get(4)?,
+                            unit: r.get(5)?,
+                            unit_name: r.get(6)?,
+                            quantity: r.get(7)?,
+                            value: r.get(8)?,
+                            serials: vec![],
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            n.lines = lines
+                .into_iter()
+                .map(|(line_id, mut l)| {
+                    l.serials = serials_on_line(conn, RETURN_SOURCE, n.id, line_id)?;
+                    Ok(l)
+                })
+                .collect::<Result<_>>()?;
+            n.value = n.lines.iter().map(|l| l.value).sum();
+            Ok(n)
+        })
+        .collect()
+}
+
+/**
+ * Undoes a receipt with nothing invoiced or returned: its goods leave stock and its entry is
+ * reversed on `date`. The receipt keeps its number, marked void, and the order expects the goods
+ * again.
+ */
+pub fn void_goods_receipt(conn: &Connection, number: i64, date: &str) -> Result<()> {
+    assert_iso_date(date)?;
+    let receipt = standing_receipt(conn, number)?;
+    not_before(date, &receipt)?;
+    let returns: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM goods_receipt_returns WHERE receipt_id = ?",
+        [receipt.id],
+        |r| r.get(0),
+    )?;
+    if returns > 0 {
+        return refuse(
+            "goods_receipt_has_returns",
+            format!("Goods receipt {number} has return notes"),
+        );
+    }
+    let lines: Vec<(i64, i64, Quantity, Piastres)> = conn
+        .prepare(
+            "SELECT g.id, l.item_id, g.base_quantity, g.value
+               FROM goods_receipt_lines g JOIN purchase_order_lines l ON l.id = g.order_line_id
+              WHERE g.receipt_id = ? ORDER BY g.id",
+        )?
+        .query_map([receipt.id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for (line_id, item_id, base_quantity, value) in lines {
+        if held_in(conn, item_id, receipt.warehouse_id)? < base_quantity {
+            return refuse(
+                "stock_insufficient",
+                format!("Not enough of item {item_id} in the warehouse"),
+            );
+        }
+        let serials = serials_on_line(conn, SOURCE, receipt.id, line_id)?;
+        issue_serials(
+            conn,
+            item_id,
+            &serials,
+            &Move {
+                date,
+                warehouse_id: receipt.warehouse_id,
+                source: VOID_SOURCE,
+                source_id: receipt.id,
+                line_id: Some(line_id),
+            },
+        )?;
+        insert_movement(
+            conn,
+            NewMovement {
+                date,
+                item_id,
+                warehouse_id: receipt.warehouse_id,
+                quantity: -base_quantity,
+                value: -value,
+                source: VOID_SOURCE,
+                source_id: receipt.id,
+            },
+        )?;
+    }
+    let reversal = match receipt.entry_id {
+        Some(entry_id) => {
+            let memo: String = conn.query_row(
+                "SELECT memo FROM journal_entries WHERE id = ?",
+                [entry_id],
+                |r| r.get(0),
+            )?;
+            Some(reverse_entry(conn, entry_id, &memo, date)?)
+        }
+        None => None,
+    };
+    conn.execute(
+        "UPDATE goods_receipts SET voided_on = ?, void_entry_id = ? WHERE id = ?",
+        params![date, reversal, receipt.id],
+    )?;
+    Ok(())
 }

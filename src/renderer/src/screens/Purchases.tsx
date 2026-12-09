@@ -82,7 +82,7 @@ export function Purchases({ canSeeBalances, canOrder, canReceive }: { canSeeBala
           }}
         />
       )}
-      {tab === "receipts" && <ReceiptList canSeeValues={canSeeBalances} />}
+      {tab === "receipts" && <ReceiptList canSeeValues={canSeeBalances} canReturn={canReceive} />}
       {tab === "shipments" && <Shipments suppliers={suppliers} />}
       {tab === "suppliers" && <SupplierList suppliers={suppliers} onChange={reload} canSeeBalances={canSeeBalances} />}
       {tab === "payment" && <PaymentForm kind="supplier" parties={suppliers} />}

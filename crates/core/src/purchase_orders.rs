@@ -197,10 +197,10 @@ fn still_expected(conn: &Connection, order_id: i64) -> Result<Quantity> {
 
 /** What goods receipts have taken from order line `l`, in base units. */
 const RECEIVED_BASE: &str =
-    "(SELECT COALESCE(SUM(g.base_quantity), 0) FROM goods_receipt_lines g WHERE g.order_line_id = l.id)";
+    "(SELECT COALESCE(SUM(k.base_quantity), 0) FROM goods_receipt_kept k WHERE k.order_line_id = l.id)";
 /** The same, in the line's unit. */
 const RECEIVED: &str =
-    "(SELECT COALESCE(SUM(g.quantity), 0) FROM goods_receipt_lines g WHERE g.order_line_id = l.id)";
+    "(SELECT COALESCE(SUM(k.quantity), 0) FROM goods_receipt_kept k WHERE k.order_line_id = l.id)";
 
 /** Replaces an open order's details and lines, keeping its number. */
 pub fn update_purchase_order(
@@ -210,7 +210,7 @@ pub fn update_purchase_order(
 ) -> Result<()> {
     let id = open_order(conn, number)?;
     let received: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM goods_receipts WHERE order_id = ?",
+        "SELECT COUNT(*) FROM goods_receipts WHERE order_id = ? AND voided_on IS NULL",
         [id],
         |r| r.get(0),
     )?;

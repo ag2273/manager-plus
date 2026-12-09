@@ -1049,6 +1049,35 @@ impl Business {
         })
     }
 
+    /** Sends goods from an uninvoiced receipt back to the supplier; the return note's number. */
+    pub fn return_goods_receipt(
+        &self,
+        note: &crate::goods_receipts::GoodsReceiptReturnInput,
+    ) -> Result<i64> {
+        let user_id = self.allow("returnGoodsReceipt")?.id;
+        self.write("returnGoodsReceipt", to_json(note), None, |c| {
+            crate::goods_receipts::return_goods_receipt(c, note, user_id)
+        })
+    }
+
+    /** Return notes to suppliers, newest first. */
+    pub fn goods_receipt_returns(&self) -> Result<Vec<crate::goods_receipts::GoodsReceiptReturn>> {
+        self.read(
+            "goodsReceiptReturns",
+            crate::goods_receipts::list_goods_receipt_returns,
+        )
+    }
+
+    /** Undoes a receipt with nothing invoiced or returned, by a reversing entry. */
+    pub fn void_goods_receipt(&self, number: i64, date: &str) -> Result<()> {
+        self.write(
+            "voidGoodsReceipt",
+            json!({ "date": date }),
+            Some(number),
+            |c| crate::goods_receipts::void_goods_receipt(c, number, date),
+        )
+    }
+
     /** Receipts in stock that no supplier invoice has billed yet. */
     pub fn received_not_invoiced(&self) -> Result<crate::goods_receipts::ReceivedNotInvoiced> {
         self.read(

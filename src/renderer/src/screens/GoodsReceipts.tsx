@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { GoodsReceipt, GoodsReceiptLineInput, ReceivedNotInvoiced } from "../../../shared/books/goods-receipts";
+import type { GoodsReceipt, GoodsReceiptLineInput, GoodsReceiptReturn, ReceivedNotInvoiced, ReturnLineInput } from "../../../shared/books/goods-receipts";
 import type { PurchaseOrder } from "../../../shared/books/purchase-orders";
 import type { Warehouse } from "../../../shared/books/stock";
 import { formatMoney, parseMoney } from "../../../shared/money";
@@ -145,9 +145,16 @@ export function ReceiptForm({ order, onSaved }: { order: PurchaseOrder; onSaved:
   );
 }
 
-/** Goods receipts, newest first, and (for those who see the books) what is received but not invoiced. */
-export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
+/**
+ * Goods receipts, newest first, and (for those who see the books) what is received but not
+ * invoiced. The storekeeper sends goods back from an uninvoiced receipt, or voids one (#119).
+ */
+export function ReceiptList({ canSeeValues, canReturn }: { canSeeValues: boolean; canReturn: boolean }) {
   const [receipts, setReceipts] = useState<GoodsReceipt[]>([]);
+  const [returns, setReturns] = useState<GoodsReceiptReturn[]>([]);
+  const [returning, setReturning] = useState<GoodsReceipt | null>(null);
+  const [voiding, setVoiding] = useState<GoodsReceipt | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const [pending, setPending] = useState<ReceivedNotInvoiced | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [picked, setPicked] = useState<number[]>([]);
@@ -158,6 +165,8 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
   const reload = useCallback(async () => {
     const r = await business.goodsReceipts();
     if (r.ok) setReceipts(r.value);
+    const n = await business.goodsReceiptReturns();
+    if (n.ok) setReturns(n.value);
     if (canSeeValues) {
       const p = await business.receivedNotInvoiced();
       if (p.ok) setPending(p.value);
@@ -170,8 +179,37 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
   const togglePick = (n: number) => setPicked(picked.includes(n) ? picked.filter((x) => x !== n) : [...picked, n]);
   const chosen = receipts.filter((g) => picked.includes(g.number)).sort((a, b) => a.number - b.number);
 
+  const standing = (g: GoodsReceipt) => canReturn && g.invoiceId === null && g.voidedOn === null;
+
   return (
     <>
+      {done && (
+        <div role="status" className="ok">
+          {done}
+        </div>
+      )}
+      {returning && (
+        <ReturnForm
+          receipt={returning}
+          onCancel={() => setReturning(null)}
+          onSaved={async (number) => {
+            setReturning(null);
+            setDone(ar.goodsReceipts.returnSaved(number));
+            await reload();
+          }}
+        />
+      )}
+      {voiding && (
+        <VoidForm
+          receipt={voiding}
+          onCancel={() => setVoiding(null)}
+          onVoided={async () => {
+            setDone(ar.goodsReceipts.voidDone(voiding.number));
+            setVoiding(null);
+            await reload();
+          }}
+        />
+      )}
       {posted && (
         <div role="status" className="ok">
           {ar.goodsReceipts.posted}
@@ -276,12 +314,41 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
                   <td className="muted">
                     {g.receivedBy}
                     {g.invoiceId !== null && <span className="chip"> {ar.goodsReceipts.invoiced}</span>}
+                    {g.voidedOn !== null && <span className="chip"> {ar.goodsReceipts.voidedChip}</span>}
                   </td>
                   <td>
                     <div className="actions">
                       <button type="button" className="btn btn-small" aria-expanded={open === g.id} onClick={() => setOpen(open === g.id ? null : g.id)}>
                         {ar.goodsReceipts.details}
                       </button>
+                      {standing(g) && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-small"
+                            onClick={() => {
+                              setDone(null);
+                              setVoiding(null);
+                              setReturning(g);
+                            }}
+                          >
+                            {ar.goodsReceipts.returnAction}
+                          </button>
+                          {g.lines.every((l) => l.returned === 0) && (
+                            <button
+                              type="button"
+                              className="btn btn-small"
+                              onClick={() => {
+                                setDone(null);
+                                setReturning(null);
+                                setVoiding(g);
+                              }}
+                            >
+                              {ar.goodsReceipts.voidAction}
+                            </button>
+                          )}
+                        </>
+                      )}
                       <button
                         type="button"
                         className="btn btn-small"
@@ -320,6 +387,7 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
                             <th>{ar.purchases.item}</th>
                             <th className="col-type">{ar.purchases.unit}</th>
                             <th className="col-money">{ar.purchases.quantity}</th>
+                            <th className="col-money">{ar.goodsReceipts.returned}</th>
                             {canSeeValues && <th className="col-money">{ar.goodsReceipts.value}</th>}
                             <th>{ar.goodsReceipts.serials}</th>
                           </tr>
@@ -330,7 +398,8 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
                               <td>{l.nameAr}</td>
                               <td className="muted">{l.unitName}</td>
                               <td className="num">{formatQuantity(l.quantity)}</td>
-                              {canSeeValues && <td className="num">{formatMoney(l.value)}</td>}
+                              <td className="num">{l.returned > 0 ? formatQuantity(l.returned) : ""}</td>
+                              {canSeeValues && <td className="num">{formatMoney(l.value - l.returnedValue)}</td>}
                               <td dir="ltr" className="small">
                                 {l.serials.join("، ")}
                               </td>
@@ -347,7 +416,199 @@ export function ReceiptList({ canSeeValues }: { canSeeValues: boolean }) {
           </table>
         )}
       </section>
+      <section className="table-card" aria-label={ar.goodsReceipts.returns}>
+        <h2>{ar.goodsReceipts.returns}</h2>
+        {returns.length === 0 ? (
+          <p className="muted empty">{ar.goodsReceipts.returnsNone}</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th className="col-type">{ar.goodsReceipts.returnNumber}</th>
+                <th className="col-type">{ar.purchases.date}</th>
+                <th className="col-type">{ar.goodsReceipts.receipt}</th>
+                <th>{ar.goodsReceipts.supplier}</th>
+                <th>{ar.goodsReceipts.details}</th>
+                <th>{ar.goodsReceipts.reason}</th>
+                {canSeeValues && <th className="col-money">{ar.goodsReceipts.value}</th>}
+                <th className="col-type">{ar.goodsReceipts.returnedBy}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {returns.map((n) => (
+                <tr key={n.id}>
+                  <td>{n.number}</td>
+                  <td className="muted">{n.date}</td>
+                  <td>{n.receiptNumber}</td>
+                  <td>{n.supplierName}</td>
+                  <td className="small">
+                    {n.lines.map((l) => (
+                      <div key={l.receiptLineId}>
+                        {l.nameAr}: {formatQuantity(l.quantity)} {l.unitName}
+                        {l.serials.length > 0 && <span dir="ltr"> ({l.serials.join("، ")})</span>}
+                      </div>
+                    ))}
+                  </td>
+                  <td className="muted" dir="auto">
+                    {n.reason}
+                  </td>
+                  {canSeeValues && <td className="num">{formatMoney(n.value)}</td>}
+                  <td className="muted">{n.returnedBy}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </section>
     </>
+  );
+}
+
+/** Goods going back to the supplier from one uninvoiced receipt, at the receipt's cost (#119). */
+function ReturnForm({ receipt, onSaved, onCancel }: { receipt: GoodsReceipt; onSaved: (number: number) => void | Promise<void>; onCancel: () => void }) {
+  const [serialised, setSerialised] = useState<Set<number>>(new Set());
+  const [date, setDate] = useState(today());
+  const [reason, setReason] = useState("");
+  const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [serials, setSerials] = useState<Record<number, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const kept = (l: GoodsReceipt["lines"][number]) => l.quantity - l.returned;
+
+  useEffect(() => {
+    void business.items().then((r) => r.ok && setSerialised(new Set(r.value.filter((i) => i.serialised).map((i) => i.id))));
+  }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const lines: ReturnLineInput[] = [];
+    for (const l of receipt.lines) {
+      const text = (quantities[l.lineId] ?? "").trim();
+      if (text === "") continue;
+      const quantity = parseQuantity(text);
+      if (quantity === null) {
+        setError(ar.errors["quantity_invalid"]!);
+        return;
+      }
+      if (quantity === 0) continue;
+      const given = splitSerials(serials[l.lineId] ?? "");
+      lines.push({ lineId: l.lineId, quantity, ...(given.length > 0 ? { serials: given } : {}) });
+    }
+    setSaving(true);
+    const result = await business.returnGoodsReceipt({ date, receiptNumber: receipt.number, reason, lines });
+    setSaving(false);
+    if (!result.ok) {
+      setError(errorText(result));
+      return;
+    }
+    await onSaved(result.value);
+  }
+
+  return (
+    <form className="card" onSubmit={submit} aria-label={ar.goodsReceipts.returnTitle(receipt.number)}>
+      <p className="muted">
+        {ar.goodsReceipts.returnTitle(receipt.number)} · {ar.goodsReceipts.returnHint}
+      </p>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <div className="form-row">
+        <label className="field narrow">
+          {ar.purchases.date}
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label className="field">
+          {ar.goodsReceipts.reason}
+          <input dir="auto" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+      </div>
+      <table className="lines">
+        <thead>
+          <tr>
+            <th>{ar.purchases.item}</th>
+            <th className="col-type">{ar.purchases.unit}</th>
+            <th className="col-money">{ar.goodsReceipts.kept}</th>
+            <th className="col-money">{ar.goodsReceipts.returnQuantity}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {receipt.lines.map((l) => (
+            <tr key={l.lineId}>
+              <td>
+                {l.nameAr}
+                {serialised.has(l.itemId) && kept(l) > 0 && <SerialsField name={l.nameAr} value={serials[l.lineId] ?? ""} onChange={(text) => setSerials({ ...serials, [l.lineId]: text })} />}
+              </td>
+              <td className="muted">{l.unitName}</td>
+              <td className="num">{formatQuantity(kept(l))}</td>
+              <td>
+                <input
+                  dir="ltr"
+                  inputMode="decimal"
+                  aria-label={`${ar.goodsReceipts.returnQuantity}: ${l.nameAr}`}
+                  disabled={kept(l) === 0}
+                  value={quantities[l.lineId] ?? ""}
+                  onChange={(e) => setQuantities({ ...quantities, [l.lineId]: e.target.value })}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="actions">
+        <button type="submit" className="btn btn-primary" disabled={saving}>
+          {ar.goodsReceipts.saveReturn}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          {ar.goodsReceipts.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Voiding a receipt with nothing invoiced or returned, by a reversing entry on the date given. */
+function VoidForm({ receipt, onVoided, onCancel }: { receipt: GoodsReceipt; onVoided: () => void | Promise<void>; onCancel: () => void }) {
+  const [date, setDate] = useState(today());
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    const result = await business.voidGoodsReceipt(receipt.number, date);
+    setSaving(false);
+    if (!result.ok) {
+      setError(errorText(result));
+      return;
+    }
+    await onVoided();
+  }
+
+  return (
+    <form className="card" onSubmit={submit} aria-label={ar.goodsReceipts.confirmVoid(receipt.number)}>
+      <p className="muted">{ar.goodsReceipts.voidHint}</p>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <div className="form-row">
+        <label className="field narrow">
+          {ar.goodsReceipts.voidDate}
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+      </div>
+      <div className="actions">
+        <button type="submit" className="btn btn-danger" disabled={saving}>
+          {ar.goodsReceipts.confirmVoid(receipt.number)}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          {ar.goodsReceipts.cancel}
+        </button>
+      </div>
+    </form>
   );
 }
 
