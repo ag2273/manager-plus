@@ -31,6 +31,10 @@ export type GoodsReceiptLine = {
     unitPrice: Piastres;
     /** In EGP, at the order's price and rate. */
     value: Piastres;
+    /** Sent back to the supplier on return notes, in thousandths of the line's unit. */
+    returned: Quantity;
+    /** What those returns took out of stock, in EGP. */
+    returnedValue: Piastres;
     serials: string[];
 };
 export type GoodsReceipt = {
@@ -47,11 +51,59 @@ export type GoodsReceipt = {
     currency: string;
     rate: number;
     receivedBy: string;
-    /** In EGP. */
+    /** In EGP, after returns. */
     value: Piastres;
     /** The purchase invoice that billed it, once the supplier's invoice is in. */
     invoiceId: number | null;
+    /** Set once the receipt is undone by a reversal. */
+    voidedOn: IsoDate | null;
     lines: GoodsReceiptLine[];
+};
+/** A line of a return note, against one goods receipt line. */
+export type ReturnLineInput = {
+    /** The goods receipt line. */
+    lineId: number;
+    /** In thousandths of the line's unit. */
+    quantity: Quantity;
+    /** One per unit, for a serialised item; each received on that receipt. */
+    serials?: string[];
+};
+/** Goods sent back to the supplier from a receipt that is not invoiced yet (#119). */
+export type GoodsReceiptReturnInput = {
+    date: IsoDate;
+    receiptNumber: number;
+    reason?: string;
+    lines: ReturnLineInput[];
+};
+export type GoodsReceiptReturnLine = {
+    /** The goods receipt line it takes from. */
+    receiptLineId: number;
+    itemId: number;
+    nameAr: string;
+    nameEn: string;
+    unit: "base" | "pack";
+    unitName: string;
+    /** In thousandths of the line's unit. */
+    quantity: Quantity;
+    /** In EGP, at the receipt's cost. */
+    value: Piastres;
+    serials: string[];
+};
+export type GoodsReceiptReturn = {
+    id: number;
+    number: number;
+    date: IsoDate;
+    receiptNumber: number;
+    orderNumber: number;
+    supplierId: number;
+    supplierName: string;
+    warehouseId: number;
+    warehouseName: string;
+    reason: string;
+    returnedBy: string;
+    /** In EGP. */
+    value: Piastres;
+    lines: GoodsReceiptReturnLine[];
 };
 export type ReceivedNotInvoiced = {
     rows: {

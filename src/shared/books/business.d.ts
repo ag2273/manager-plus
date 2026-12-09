@@ -10,7 +10,7 @@ import type { PricedPurchase, PurchaseInvoice, PurchaseLineInput, PurchaseInvoic
 import type { CreditNote, CreditNoteInput, InvoiceLineInput, PricedInvoice, ReceiptInvoiced, ReceiptInvoiceInput, SalesInvoice, SalesInvoiceInput, SalesInvoiceResult } from "./invoices";
 import type { SerialHistory, StockSerial } from "./serials";
 import type { DebitNote, DebitNoteInput } from "./debit-notes";
-import type { GoodsReceipt, GoodsReceiptInput, GoodsReceiptInvoiceInput, ReceivedNotInvoiced } from "./goods-receipts";
+import type { GoodsReceipt, GoodsReceiptInput, GoodsReceiptInvoiceInput, GoodsReceiptReturn, GoodsReceiptReturnInput, ReceivedNotInvoiced } from "./goods-receipts";
 import type { ImportShipment, ImportShipmentInput } from "./shipments";
 import type { VatReturn } from "./vat-return";
 import type { ImportInput, ImportReport } from "./import";
@@ -219,6 +219,12 @@ export declare class Business {
     invoiceGoodsReceipts(invoice: GoodsReceiptInvoiceInput): number;
     /** Receipts in stock that no supplier invoice has billed yet. */
     receivedNotInvoiced(): ReceivedNotInvoiced;
+    /** Sends goods from an uninvoiced receipt back to the supplier; the return note's number. */
+    returnGoodsReceipt(note: GoodsReceiptReturnInput): number;
+    /** Return notes to suppliers, newest first. */
+    goodsReceiptReturns(): GoodsReceiptReturn[];
+    /** Undoes a receipt with nothing invoiced or returned, by a reversing entry. */
+    voidGoodsReceipt(number: number, date: IsoDate): void;
     /** Turns serial tracking on or off for an item, with its warranty in months. */
     setItemSerials(itemId: number, settings: {
         serialised: boolean;
