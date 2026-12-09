@@ -72,6 +72,7 @@ fn order_and_receive(
             date: "2026-03-05".into(),
             order_number: order,
             warehouse_id: None,
+            rate: None,
             reference: String::new(),
             notes: String::new(),
             lines: lines

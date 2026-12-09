@@ -16,6 +16,8 @@ export type GoodsReceiptInput = {
     /** The supplier's delivery note number. */
     reference?: string;
     notes?: string;
+    /** EGP per unit of a foreign order's currency, in millionths; the order's when left out. */
+    rate?: number;
     lines: GoodsReceiptLineInput[];
 };
 export type GoodsReceiptLine = {

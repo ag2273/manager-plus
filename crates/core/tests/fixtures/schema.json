@@ -43,6 +43,12 @@
  },
  {
   "type": "index",
+  "name": "import_shipment_receipt_lines_shipment",
+  "tbl_name": "import_shipment_receipt_lines",
+  "sql": "CREATE INDEX import_shipment_receipt_lines_shipment ON import_shipment_receipt_lines (shipment_id)"
+ },
+ {
+  "type": "index",
   "name": "journal_entries_by_date",
   "tbl_name": "journal_entries",
   "sql": "CREATE INDEX journal_entries_by_date ON journal_entries (date)"
@@ -183,6 +189,12 @@
   "type": "index",
   "name": "sqlite_autoindex_import_shipment_invoices_1",
   "tbl_name": "import_shipment_invoices",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_import_shipment_receipts_1",
+  "tbl_name": "import_shipment_receipts",
   "sql": null
  },
  {
@@ -460,6 +472,18 @@
   "name": "import_shipment_lines",
   "tbl_name": "import_shipment_lines",
   "sql": "CREATE TABLE import_shipment_lines (\n          id INTEGER PRIMARY KEY,\n          shipment_id INTEGER NOT NULL REFERENCES import_shipments (id),\n          purchase_line_id INTEGER NOT NULL REFERENCES purchase_invoice_lines (id),\n          allocated INTEGER NOT NULL,\n          to_stock INTEGER NOT NULL,\n          to_cost_of_sales INTEGER NOT NULL\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "import_shipment_receipt_lines",
+  "tbl_name": "import_shipment_receipt_lines",
+  "sql": "CREATE TABLE import_shipment_receipt_lines (\n          id INTEGER PRIMARY KEY,\n          shipment_id INTEGER NOT NULL REFERENCES import_shipments (id),\n          receipt_line_id INTEGER NOT NULL REFERENCES goods_receipt_lines (id),\n          quantity INTEGER NOT NULL,\n          goods INTEGER NOT NULL,\n          allocated INTEGER NOT NULL,\n          to_stock INTEGER NOT NULL,\n          to_cost_of_sales INTEGER NOT NULL\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "import_shipment_receipts",
+  "tbl_name": "import_shipment_receipts",
+  "sql": "CREATE TABLE import_shipment_receipts (\n          shipment_id INTEGER NOT NULL REFERENCES import_shipments (id),\n          receipt_id INTEGER NOT NULL UNIQUE REFERENCES goods_receipts (id)\n        ) STRICT"
  },
  {
   "type": "table",

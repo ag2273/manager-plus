@@ -90,6 +90,7 @@ fn receipt(order_number: i64, lines: Vec<GoodsReceiptLineInput>) -> GoodsReceipt
         date: "2026-03-05".into(),
         order_number,
         warehouse_id: None,
+        rate: None,
         reference: "إذن المورد 31".into(),
         notes: String::new(),
         lines,
