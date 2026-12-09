@@ -25,6 +25,8 @@ export type PurchaseOrderLine = {
     net: Piastres;
     vatRate: BasisPoints;
     vat: Piastres;
+    /** Taken in on goods receipts so far, in thousandths of the line's unit. */
+    received: Quantity;
 };
 export type PurchaseOrder = {
     id: number;
@@ -37,7 +39,8 @@ export type PurchaseOrder = {
     notes: string;
     currency: string;
     rate: number;
-    status: "open" | "cancelled";
+    /** Open, part or fully received; once cancelled, "closed" if anything had come in. */
+    status: "open" | "partly_received" | "received" | "cancelled" | "closed";
     preparedBy: string;
     net: Piastres;
     vat: Piastres;

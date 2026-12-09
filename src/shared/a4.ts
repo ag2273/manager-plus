@@ -3,6 +3,7 @@ import type { Customer } from "./books/customers";
 import type { CreditNote, SalesInvoice } from "./books/invoices";
 import type { Quotation } from "./books/quotations";
 import type { PurchaseOrder } from "./books/purchase-orders";
+import type { GoodsReceipt } from "./books/goods-receipts";
 import type { Supplier } from "./books/purchases";
 import type { Statement } from "./books/settlements";
 import { formatMoney } from "./money";
@@ -54,6 +55,11 @@ const TEXT = {
     quotationNumber: "رقم العرض",
     orderNumber: "رقم الأمر",
     purchaseOrder: "أمر شراء",
+    goodsReceipt: "إذن استلام",
+    receiptNumber: "رقم الإذن",
+    supplierDeliveryNote: "رقم إذن المورد",
+    warehouse: "المخزن",
+    storekeeperSigns: "استُلمت البضاعة الموضحة أعلاه بالمخزن.\nأمين المخزن: ....................   التوقيع: ...........",
     reference: "المرجع",
     validUntil: "ساري حتى",
     quotation: "عرض سعر",
@@ -97,6 +103,11 @@ const TEXT = {
     quotationNumber: "Quotation no.",
     orderNumber: "Order no.",
     purchaseOrder: "Purchase order",
+    goodsReceipt: "Goods receipt",
+    receiptNumber: "Receipt no.",
+    supplierDeliveryNote: "Supplier delivery note",
+    warehouse: "Warehouse",
+    storekeeperSigns: "The goods above were received into the warehouse.\nStorekeeper: ....................   Signature: ...........",
     reference: "Reference",
     validUntil: "Valid until",
     quotation: "Quotation",
@@ -272,6 +283,30 @@ export function purchaseOrderA4(o: PurchaseOrder, settings: BusinessSettings, su
     totals,
     words: o.currency === "EGP" ? amountInWords(o.total, lang) : "",
     notes: o.notes,
+  };
+}
+
+/** What came in against a purchase order: items, quantities and serials, without prices (#116). */
+export function goodsReceiptA4(g: GoodsReceipt, settings: BusinessSettings, supplier: Supplier, lang: DocLang = "ar"): A4Document {
+  const t = TEXT[lang];
+  const meta = [
+    { label: t.receiptNumber, value: String(g.number) },
+    { label: t.date, value: g.date },
+    { label: t.orderNumber, value: String(g.orderNumber) },
+    { label: t.warehouse, value: g.warehouseName },
+  ];
+  if (g.reference) meta.push({ label: t.supplierDeliveryNote, value: g.reference });
+  return {
+    lang,
+    shop: shopOf(settings),
+    title: t.goodsReceipt,
+    meta,
+    party: { label: t.supplier, name: supplier.name, address: "", taxRegistrationNumber: supplier.taxRegistrationNumber },
+    columns: lineColumns(lang, [0, 1, 2, 3]),
+    rows: g.lines.map((l, i) => [String(i + 1), lineName(l, lang) + serialNote({ serials: l.serials, warrantyEnds: null }, lang), l.unitName, formatQuantity(l.quantity)]),
+    totals: [],
+    words: "",
+    notes: [g.notes, t.storekeeperSigns].filter(Boolean).join("\n\n"),
   };
 }
 

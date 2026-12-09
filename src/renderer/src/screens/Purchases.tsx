@@ -5,6 +5,7 @@ import type { Currency, PricedPurchase, PurchaseInvoice, PurchaseLineInput, Supp
 import type { Warehouse } from "../../../shared/books/stock";
 import type { PurchaseOrder } from "../../../shared/books/purchase-orders";
 import { OrderList } from "./PurchaseOrders";
+import { ReceiptList } from "./GoodsReceipts";
 import type { Result } from "../../../shared/api";
 import { formatMoney, parseMoney } from "../../../shared/money";
 import { formatQuantity, parseQuantity } from "../../../shared/quantity";
@@ -17,16 +18,16 @@ import { Shipments } from "./Shipments";
 import { formatRate, parseRate } from "../../../shared/rate";
 import { FieldHelp } from "../help/Help";
 
-type Tab = "invoice" | "invoices" | "order" | "orders" | "shipments" | "suppliers" | "payment" | "statement" | "aging";
+type Tab = "invoice" | "invoices" | "order" | "orders" | "receipts" | "shipments" | "suppliers" | "payment" | "statement" | "aging";
 
 /** Supplier invoices into a warehouse, past invoices, and the supplier list. */
-export function Purchases({ canSeeBalances, canOrder }: { canSeeBalances: boolean; canOrder: boolean }) {
+export function Purchases({ canSeeBalances, canOrder, canReceive }: { canSeeBalances: boolean; canOrder: boolean; canReceive: boolean }) {
   const [tab, setTab] = useState<Tab>("invoice");
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [editingOrder, setEditingOrder] = useState<PurchaseOrder | null>(null);
   const tabs: Tab[] = canSeeBalances
-    ? ["invoice", "invoices", "order", "orders", "shipments", "suppliers", "payment", "statement", "aging"]
-    : ["invoice", "invoices", ...(canOrder ? (["order"] as const) : []), "orders", "suppliers"];
+    ? ["invoice", "invoices", "order", "orders", "receipts", "shipments", "suppliers", "payment", "statement", "aging"]
+    : ["invoice", "invoices", ...(canOrder ? (["order"] as const) : []), "orders", "receipts", "suppliers"];
 
   const reload = useCallback(async () => {
     const result = await business.suppliers();
@@ -74,12 +75,14 @@ export function Purchases({ canSeeBalances, canOrder }: { canSeeBalances: boolea
       {tab === "orders" && (
         <OrderList
           canOrder={canOrder}
+          canReceive={canReceive}
           onEdit={(o) => {
             setEditingOrder(o);
             setTab("order");
           }}
         />
       )}
+      {tab === "receipts" && <ReceiptList canSeeValues={canSeeBalances} />}
       {tab === "shipments" && <Shipments suppliers={suppliers} />}
       {tab === "suppliers" && <SupplierList suppliers={suppliers} onChange={reload} canSeeBalances={canSeeBalances} />}
       {tab === "payment" && <PaymentForm kind="supplier" parties={suppliers} />}

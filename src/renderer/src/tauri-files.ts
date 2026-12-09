@@ -1,6 +1,7 @@
 import type { A4Request, Preferences, Result } from "../../shared/api";
-import { a4Html, creditNoteA4, deliveryNoteA4, invoiceA4, purchaseOrderA4, quotationA4, statementA4, type A4Document } from "../../shared/a4";
+import { a4Html, creditNoteA4, deliveryNoteA4, invoiceA4, goodsReceiptA4, purchaseOrderA4, quotationA4, statementA4, type A4Document } from "../../shared/a4";
 import type { PurchaseOrder } from "../../shared/books/purchase-orders";
+import type { GoodsReceipt } from "../../shared/books/goods-receipts";
 import type { BusinessSettings } from "../../shared/books/business";
 import type { Customer } from "../../shared/books/customers";
 import type { CreditNote, SalesInvoice } from "../../shared/books/invoices";
@@ -96,6 +97,11 @@ async function pageFor(request: A4Request, lang: Lang): Promise<{ doc: A4Documen
       const order = await need<PurchaseOrder>("findPurchaseOrder", request.number);
       const supplier = (await need<Supplier[]>("suppliers")).find((x) => x.id === order.supplierId)!;
       return named(purchaseOrderA4(order, settings, supplier, lang), order.number);
+    }
+    case "goodsReceipt": {
+      const receipt = await need<GoodsReceipt>("findGoodsReceipt", request.number);
+      const supplier = (await need<Supplier[]>("suppliers")).find((x) => x.id === receipt.supplierId)!;
+      return named(goodsReceiptA4(receipt, settings, supplier, lang), receipt.number);
     }
     case "report":
       return { doc: reportA4(request.table, settings), name: `${request.table.title} ${request.table.meta.map((m) => m.value).join(" ")}` };

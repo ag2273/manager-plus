@@ -110,4 +110,11 @@ pub const RETAIL_CHART_OF_ACCOUNTS: &[TemplateAccount] = &[
     a("6500", "عمولات البنوك والبطاقات", "expense", None),
     a("6600", "مصروفات متنوعة", "expense", None),
     a("6700", "عجز نقدية الدرج", "expense", Some("cash_short")),
+    // Added after the first files were made; last, so earlier accounts keep their ids.
+    a(
+        "2150",
+        "بضاعة مستلمة لم تُفوتر",
+        "liability",
+        Some("goods_received"),
+    ),
 ];

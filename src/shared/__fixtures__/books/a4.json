@@ -1,4 +1,34 @@
 {
+  "goodsReceipt": {
+    "id": 1,
+    "number": 1,
+    "date": "2026-11-25",
+    "orderNumber": 1,
+    "supplierId": 1,
+    "supplierName": "شركة المورد للشبكات",
+    "warehouseId": 1,
+    "warehouseName": "المخزن الرئيسي",
+    "reference": "DN-401",
+    "notes": "",
+    "currency": "EGP",
+    "rate": 1000000,
+    "receivedBy": "أيمن",
+    "value": 270000,
+    "lines": [
+      {
+        "lineId": 1,
+        "orderLineId": 1,
+        "itemId": 1,
+        "nameAr": "راوتر واي فاي 6",
+        "nameEn": "Wi-Fi 6 router",
+        "unit": "base",
+        "unitName": "قطعة",
+        "quantity": 3000,
+        "value": 270000,
+        "serials": []
+      }
+    ]
+  },
   "supplier": {
     "id": 1,
     "name": "شركة المورد للشبكات",
@@ -19,7 +49,7 @@
     "notes": "التسليم خلال أسبوع",
     "currency": "EGP",
     "rate": 1000000,
-    "status": "open",
+    "status": "partly_received",
     "preparedBy": "أيمن",
     "net": 450000,
     "vat": 63000,
@@ -36,7 +66,8 @@
         "unitPrice": 90000,
         "net": 450000,
         "vatRate": 1400,
-        "vat": 63000
+        "vat": 63000,
+        "received": 3000
       }
     ]
   },

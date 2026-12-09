@@ -1016,6 +1016,36 @@ impl Business {
         })
     }
 
+    /** Takes goods in against an open purchase order; the receipt's number. */
+    pub fn save_goods_receipt(
+        &self,
+        receipt: &crate::goods_receipts::GoodsReceiptInput,
+    ) -> Result<i64> {
+        let user_id = self.allow("saveGoodsReceipt")?.id;
+        self.write("saveGoodsReceipt", to_json(receipt), None, |c| {
+            crate::goods_receipts::save_goods_receipt(c, receipt, user_id)
+        })
+    }
+
+    /** Goods receipts, newest first. */
+    pub fn goods_receipts(&self) -> Result<Vec<crate::goods_receipts::GoodsReceipt>> {
+        self.read("goodsReceipts", crate::goods_receipts::list_goods_receipts)
+    }
+
+    pub fn find_goods_receipt(&self, number: i64) -> Result<crate::goods_receipts::GoodsReceipt> {
+        self.read("findGoodsReceipt", |c| {
+            crate::goods_receipts::find_goods_receipt(c, number)
+        })
+    }
+
+    /** Receipts in stock that no supplier invoice has billed yet. */
+    pub fn received_not_invoiced(&self) -> Result<crate::goods_receipts::ReceivedNotInvoiced> {
+        self.read(
+            "receivedNotInvoiced",
+            crate::goods_receipts::received_not_invoiced,
+        )
+    }
+
     /** Purchase invoices, newest first. */
     pub fn purchase_invoices(&self) -> Result<Vec<PurchaseInvoice>> {
         self.read("purchaseInvoices", purchases::list_purchase_invoices)

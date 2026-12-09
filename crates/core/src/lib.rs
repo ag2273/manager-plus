@@ -12,6 +12,7 @@ mod dispatch;
 pub mod error;
 pub mod eta;
 pub mod file_lock;
+pub mod goods_receipts;
 pub mod import;
 pub mod inventory;
 pub mod invoices;

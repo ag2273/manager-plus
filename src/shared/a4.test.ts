@@ -1,11 +1,12 @@
 import { describe, expect, test } from "vitest";
 import books from "./__fixtures__/books/a4.json";
-import { a4Html, creditNoteA4, deliveryNoteA4, invoiceA4, purchaseOrderA4, quotationA4, statementA4 } from "./a4";
+import { a4Html, creditNoteA4, deliveryNoteA4, goodsReceiptA4, invoiceA4, purchaseOrderA4, quotationA4, statementA4 } from "./a4";
 import type { CreditNote, SalesInvoice } from "./books/invoices";
 import type { Customer } from "./books/customers";
 import type { BusinessSettings } from "./books/business";
 import type { Quotation } from "./books/quotations";
 import type { PurchaseOrder } from "./books/purchase-orders";
+import type { GoodsReceipt } from "./books/goods-receipts";
 import type { Supplier } from "./books/purchases";
 import type { Statement } from "./books/settlements";
 
@@ -89,5 +90,19 @@ describe("purchase orders", () => {
 
     const en = purchaseOrderA4(books.purchaseOrder as PurchaseOrder, settings, books.supplier as Supplier, "en");
     expect(en.title).toBe("Purchase order");
+  });
+});
+
+describe("goods receipts", () => {
+  test("a goods receipt names the order, the warehouse and the supplier's note, with quantities and no prices", () => {
+    const doc = goodsReceiptA4(books.goodsReceipt as GoodsReceipt, settings, books.supplier as Supplier);
+    expect(doc.title).toBe("إذن استلام");
+    expect(doc.party?.name).toBe("شركة المورد للشبكات");
+    expect(doc.meta).toContainEqual({ label: "رقم الأمر", value: "1" });
+    expect(doc.meta).toContainEqual({ label: "المخزن", value: "المخزن الرئيسي" });
+    expect(doc.meta).toContainEqual({ label: "رقم إذن المورد", value: "DN-401" });
+    expect(doc.rows).toEqual([["1", "راوتر واي فاي 6", "قطعة", "3"]]);
+    expect(doc.totals).toEqual([]);
+    expect(a4Html(doc)).not.toContain("900.00");
   });
 });

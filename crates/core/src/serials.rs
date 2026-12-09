@@ -389,9 +389,16 @@ pub fn find_serial(conn: &Connection, serial: &str, today: &str) -> Result<Vec<S
         let state = state_of(conn, item_id, serial)?.expect("the serial was just found");
         let purchase = conn
             .query_row(
-                "SELECT p.date, p.supplier_id, x.name, p.reference
-                   FROM serial_movements m JOIN purchase_invoices p ON p.id = m.source_id JOIN suppliers x ON x.id = p.supplier_id
-                  WHERE m.serial_id = ? AND m.source = 'purchase' ORDER BY m.id DESC LIMIT 1",
+                "SELECT date, supplier_id, name, reference FROM (
+                   SELECT m.id, p.date, p.supplier_id, x.name, p.reference
+                     FROM serial_movements m JOIN purchase_invoices p ON p.id = m.source_id JOIN suppliers x ON x.id = p.supplier_id
+                    WHERE m.serial_id = ?1 AND m.source = 'purchase'
+                   UNION ALL
+                   SELECT m.id, g.date, o.supplier_id, x.name, g.reference
+                     FROM serial_movements m JOIN goods_receipts g ON g.id = m.source_id
+                     JOIN purchase_orders o ON o.id = g.order_id JOIN suppliers x ON x.id = o.supplier_id
+                    WHERE m.serial_id = ?1 AND m.source = 'goods_receipt'
+                 ) ORDER BY id DESC LIMIT 1",
                 [id],
                 |r| {
                     Ok(SerialPurchase {
