@@ -190,7 +190,7 @@ try {
 
   // A sales order (#121): it posts nothing, and its quantity is reserved against what is available.
   const promised = await run(session, async () => {
-    const customer = (await window.api.call("addCustomer", [{ name: "شركة النور للشبكات", phone: "" }])).value;
+    const customer = (await window.api.call("addCustomer", [{ name: "شركة النور للشبكات", phone: "", taxRegistrationNumber: "" }])).value;
     const item = (await window.api.call("items", [{ search: "راوتر" }])).value[0].id;
     const main = (await window.api.call("warehouses", [])).value[0].id;
     const before = (await window.api.call("availableStock", [item])).value.total;
