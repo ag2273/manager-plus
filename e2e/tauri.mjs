@@ -197,9 +197,9 @@ try {
     const saved = await window.api.call("saveSalesOrder", [{ date: "2026-02-08", customerId: customer, warehouseId: main, reference: "SO-1", lines: [{ itemId: item, unit: "base", quantity: 1000, unitPrice: 150000 }] }]);
     const reserved = await window.api.call("reservedStock", [item]);
     const after = (await window.api.call("availableStock", [item])).value.total;
-    return saved.ok && reserved.value.total === 1000 && after === before - 1000;
+    return saved.ok && reserved.value.total === 1000 && after === before - 1000 ? true : JSON.stringify({ saved, reserved, before, after });
   });
-  check(promised === true, "a sales order reserves stock through the Rust core");
+  check(promised === true, `a sales order reserves stock through the Rust core${promised === true ? "" : `: ${promised}`}`);
 
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
