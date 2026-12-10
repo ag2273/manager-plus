@@ -25,6 +25,8 @@ export type Quotation = {
     status: QuotationStatus;
     /** The sales invoice it became, once converted. */
     invoiceNumber: number | null;
+    /** The sales order it became, once converted (#121). */
+    orderNumber: number | null;
     gross: Piastres;
     discount: Piastres;
     net: Piastres;

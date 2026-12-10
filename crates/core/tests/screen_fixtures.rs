@@ -133,6 +133,12 @@ fn a4_documents() {
         json!([{ "date": "2026-11-20", "validUntil": "2026-11-30", "customerId": customer, "reference": "RFQ-3", "notes": "",
                  "lines": [{ "itemId": router, "unit": "base", "quantity": 3_000, "unitPrice": 120_000 }] }]),
     );
+    call(
+        &business,
+        "saveSalesOrder",
+        json!([{ "date": "2026-11-21", "customerId": customer, "warehouseId": main, "reference": "PO-22", "notes": "يُسلَّم على دفعتين",
+                 "lines": [{ "itemId": router, "unit": "base", "quantity": 2_000, "unitPrice": 120_000 }] }]),
+    );
     let supplier = call(
         &business,
         "addSupplier",
@@ -157,6 +163,7 @@ fn a4_documents() {
             "goodsReceipt": call(&business, "findGoodsReceipt", json!([1])),
             "supplier": call(&business, "suppliers", json!([]))[0].clone(),
             "purchaseOrder": call(&business, "findPurchaseOrder", json!([1])),
+            "salesOrder": call(&business, "findSalesOrder", json!([1])),
             "settings": call(&business, "settings", json!([])),
             "customer": customer_row,
             "invoice": invoice,

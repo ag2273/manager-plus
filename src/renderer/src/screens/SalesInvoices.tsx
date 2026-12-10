@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { Customer } from "../../../shared/books/customers";
-import type { InvoiceLineInput, PricedInvoice, SalesInvoice, SalesInvoiceInput } from "../../../shared/books/invoices";
+import type { InvoiceLine, InvoiceLineInput, PricedInvoice, SalesInvoice, SalesInvoiceInput } from "../../../shared/books/invoices";
+import type { SalesOrder, SalesOrderInput } from "../../../shared/books/sales-orders";
 import type { Quotation } from "../../../shared/books/quotations";
 import type { EtaDocumentRow } from "../../../shared/books/eta/store";
 import type { EtaReceiptRow } from "../../../shared/books/eta/receipts-store";
@@ -14,14 +15,15 @@ import { SerialsField, splitSerials } from "./Serials";
 import { APPROVAL_ERRORS, CreditApprovalPrompt } from "./CreditApproval";
 import { useA4 } from "./Parties";
 
-type Tab = "invoice" | "invoices" | "quotation" | "quotations" | "eta";
-const TABS: Tab[] = ["invoice", "invoices", "quotation", "quotations"];
+type Tab = "invoice" | "invoices" | "order" | "orders" | "quotation" | "quotations" | "eta";
+const TABS: Tab[] = ["invoice", "invoices", "order", "orders", "quotation", "quotations"];
 
 /** A4 tax invoices to customers on account, and credit notes against them. */
 export function SalesInvoices() {
   const [tab, setTab] = useState<Tab>("invoice");
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [from, setFrom] = useState<Quotation | null>(null);
+  const [editing, setEditing] = useState<SalesOrder | null>(null);
   const [eta, setEta] = useState(false);
 
   useEffect(() => {
@@ -47,6 +49,7 @@ export function SalesInvoices() {
             className="pill"
             onClick={() => {
               setFrom(null);
+              setEditing(null);
               setTab(t);
             }}
           >
@@ -58,14 +61,37 @@ export function SalesInvoices() {
         <InvoiceForm key={from?.id ?? "new"} customers={customers.filter((c) => c.active)} from={from} onPosted={() => setTab("invoices")} />
       )}
       {tab === "invoices" && <InvoiceList />}
+      {tab === "order" && (
+        <InvoiceForm
+          key={editing ? `edit-${editing.id}` : `order-${from?.id ?? "new"}`}
+          kind="order"
+          customers={customers.filter((c) => c.active)}
+          from={from}
+          editing={editing}
+          onPosted={() => {
+            setEditing(null);
+            setTab("orders");
+          }}
+        />
+      )}
+      {tab === "orders" && (
+        <OrderList
+          onEdit={(o) => {
+            setFrom(null);
+            setEditing(o);
+            setTab("order");
+          }}
+        />
+      )}
       {tab === "eta" && <EtaList />}
       {tab === "eta" && <EtaReceiptList />}
       {tab === "quotation" && <InvoiceForm kind="quotation" customers={customers.filter((c) => c.active)} onPosted={() => setTab("quotations")} />}
       {tab === "quotations" && (
         <QuotationList
-          onConvert={(q) => {
+          onConvert={(q, to) => {
             setFrom(q);
-            setTab("invoice");
+            setEditing(null);
+            setTab(to);
           }}
         />
       )}
@@ -88,7 +114,7 @@ function toLine(l: DraftLine): InvoiceLineInput | null | "bad" {
   return { itemId: l.itemId, unit: l.unit, quantity, unitPrice, discount, ...(serials.length > 0 ? { serials } : {}) };
 }
 
-const draftOf = (q: Quotation): DraftLine[] =>
+const draftOf = (q: { lines: InvoiceLine[] }): DraftLine[] =>
   q.lines.map((l) => ({
     itemId: l.itemId,
     unit: l.unit,
@@ -100,31 +126,37 @@ const draftOf = (q: Quotation): DraftLine[] =>
 const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toLocaleDateString("en-CA");
 
 /**
- * The invoice form, also used for quotations. A quotation has a validity date instead of a
- * warehouse and no serials; an invoice can start from a quotation's lines.
+ * The invoice form, also used for quotations and sales orders. A quotation has a validity date
+ * instead of a warehouse and no serials; a sales order has no serials and shows what is
+ * available in its warehouse. An invoice or an order can start from a quotation's lines.
  */
 function InvoiceForm({
   customers,
   onPosted,
   kind = "invoice",
   from = null,
+  editing = null,
 }: {
   customers: Customer[];
   onPosted: () => void;
-  kind?: "invoice" | "quotation";
+  kind?: "invoice" | "quotation" | "order";
   from?: Quotation | null;
+  editing?: SalesOrder | null;
 }) {
   const quotation = kind === "quotation";
+  const order = kind === "order";
+  const [available, setAvailable] = useState<Record<number, number>>({});
   const [items, setItems] = useState<Item[]>([]);
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
-  const [customerId, setCustomerId] = useState<number | "">(from?.customerId ?? "");
-  const [warehouseId, setWarehouseId] = useState<number | "">("");
-  const [date, setDate] = useState(today());
+  const [customerId, setCustomerId] = useState<number | "">(editing?.customerId ?? from?.customerId ?? "");
+  const [warehouseId, setWarehouseId] = useState<number | "">(editing?.warehouseId ?? "");
+  const [date, setDate] = useState(editing?.date ?? today());
   const [validUntil, setValidUntil] = useState(inDays(14));
-  const [reference, setReference] = useState(from?.reference ?? "");
-  const [notes, setNotes] = useState(from?.notes ?? "");
+  const [reference, setReference] = useState(editing?.reference ?? from?.reference ?? "");
+  const [notes, setNotes] = useState(editing?.notes ?? from?.notes ?? "");
   const [quotationId, setQuotationId] = useState<number | null>(from?.id ?? null);
-  const [lines, setLines] = useState<DraftLine[]>(from ? draftOf(from) : [emptyLine()]);
+  const [lines, setLines] = useState<DraftLine[]>(editing ? draftOf(editing) : from ? draftOf(from) : [emptyLine()]);
+  const [orderPending, setOrderPending] = useState<{ order: SalesOrderInput; over: number } | null>(null);
   const [priced, setPriced] = useState<{ rows: Record<number, PricedInvoice["lines"][number]>; totals: PricedInvoice } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<{ invoice: SalesInvoiceInput; over: number } | null>(null);
@@ -169,6 +201,20 @@ function InvoiceForm({
     };
   }, [date, lines]);
 
+  // What each picked item has available (on hand less reserved) in the order's warehouse.
+  const pickedItems = [...new Set(lines.map((l) => l.itemId).filter((id): id is number => id !== ""))].join(",");
+  useEffect(() => {
+    if (!order || warehouseId === "") return;
+    let stale = false;
+    const ids = pickedItems === "" ? [] : pickedItems.split(",").map(Number);
+    void Promise.all(ids.map((id) => business.availableStock(id).then((r) => [id, r.ok ? (r.value.byWarehouse.find((w) => w.warehouseId === warehouseId)?.quantity ?? 0) : 0] as const))).then((pairs) => {
+      if (!stale) setAvailable(Object.fromEntries(pairs));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [order, warehouseId, pickedItems]);
+
   function setLine(index: number, change: Partial<DraftLine>) {
     setLines((current) => current.map((l, i) => (i === index ? { ...l, ...change } : l)));
   }
@@ -208,6 +254,18 @@ function InvoiceForm({
       }
       return;
     }
+    if (order) {
+      await saveOrder({
+        date,
+        customerId,
+        warehouseId: warehouseId === "" ? 0 : warehouseId,
+        reference,
+        notes,
+        lines: out.map((l) => ({ itemId: l.itemId, unit: l.unit, quantity: l.quantity, unitPrice: l.unitPrice, discount: l.discount ?? 0 })),
+        ...(quotationId !== null && from ? { quotationNumber: from.number } : {}),
+      });
+      return;
+    }
     await post({
       date,
       customerId,
@@ -217,6 +275,22 @@ function InvoiceForm({
       lines: out,
       ...(quotationId === null ? {} : { quotationId }),
     });
+  }
+
+  async function saveOrder(input: SalesOrderInput) {
+    const result = editing ? await business.updateSalesOrder(editing.number, input) : await business.saveSalesOrder(input);
+    const over = !result.ok && result.code === "credit_limit_exceeded" ? (result.amount ?? 0) : null;
+    if (!(orderPending && !result.ok && APPROVAL_ERRORS.includes(result.code))) setOrderPending(over === null ? null : { order: input, over });
+    setError(over === null ? errorText(result) : null);
+    if (result.ok) {
+      setQuotationId(null);
+      setDone(`${ar.salesOrders.saved(result.value.number, formatMoney(result.value.total))}${result.value.short.length > 0 ? ` · ${ar.salesOrders.short}` : ""}`);
+      if (!editing) {
+        setLines([emptyLine()]);
+        setReference("");
+        setNotes("");
+      }
+    }
   }
 
   async function post(invoice: SalesInvoiceInput) {
@@ -235,8 +309,16 @@ function InvoiceForm({
   }
 
   return (
-    <form className="card" onSubmit={submit} aria-label={quotation ? ar.quotations.new : ar.invoices.tabs.invoice}>
-      {quotationId !== null && from && <p className="muted small">{ar.quotations.fromQuotation(from.number)}</p>}
+    <form className="card" onSubmit={submit} aria-label={quotation ? ar.quotations.new : order ? (editing ? ar.salesOrders.editTitle(editing.number) : ar.salesOrders.new) : ar.invoices.tabs.invoice}>
+      {order && <p className="muted small">{editing ? ar.salesOrders.editTitle(editing.number) : ar.salesOrders.hint}</p>}
+      {quotationId !== null && from && <p className="muted small">{order ? ar.salesOrders.fromQuotation(from.number) : ar.quotations.fromQuotation(from.number)}</p>}
+      {orderPending && (
+        <CreditApprovalPrompt
+          over={orderPending.over}
+          onApprove={(creditApproval) => void saveOrder({ ...orderPending.order, creditApproval })}
+          onCancel={() => setOrderPending(null)}
+        />
+      )}
       {pending && (
         <CreditApprovalPrompt
           over={pending.over}
@@ -253,7 +335,7 @@ function InvoiceForm({
         <div role="status" className="ok">
           {done}{" "}
           <button type="button" className="link" onClick={onPosted}>
-            {quotation ? ar.invoices.tabs.quotations : ar.invoices.tabs.invoices}
+            {quotation ? ar.invoices.tabs.quotations : order ? ar.invoices.tabs.orders : ar.invoices.tabs.invoices}
           </button>
         </div>
       )}
@@ -301,6 +383,7 @@ function InvoiceForm({
             <th>{ar.invoices.item}</th>
             <th className="col-type">{ar.invoices.unit}</th>
             <th className="col-money">{ar.invoices.quantity}</th>
+            {order && <th className="col-money">{ar.salesOrders.available}</th>}
             <th className="col-money">{ar.invoices.unitPrice}</th>
             <th className="col-money">{ar.invoices.discount}</th>
             <th className="col-money">{ar.invoices.net}</th>
@@ -340,6 +423,7 @@ function InvoiceForm({
                 <td>
                   <input aria-label={ar.invoices.quantity} dir="ltr" inputMode="decimal" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
                 </td>
+                {order && <td className={`num${l.itemId !== "" && (available[l.itemId] ?? 0) <= 0 ? " warn-text" : " muted"}`}>{l.itemId !== "" && formatQuantity(available[l.itemId] ?? 0)}</td>}
                 <td>
                   <input aria-label={ar.invoices.unitPrice} dir="ltr" inputMode="decimal" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
                 </td>
@@ -349,7 +433,7 @@ function InvoiceForm({
                 <td className="num">{row && formatMoney(row.net)}</td>
                 <td className="num muted">{row && formatMoney(row.vat)}</td>
               </tr>,
-              !quotation && item?.serialised && (
+              !quotation && !order && item?.serialised && (
                 <tr key={`${i}-serials`}>
                   <td colSpan={7}>
                     <SerialsField name={item.nameAr} value={l.serials} onChange={(serials, count) => setLine(i, { serials, unit: "base", quantity: String(count) })} />
@@ -362,12 +446,12 @@ function InvoiceForm({
         {priced && (
           <tfoot>
             <tr>
-              <td colSpan={5}>{ar.invoices.totals}</td>
+              <td colSpan={order ? 6 : 5}>{ar.invoices.totals}</td>
               <td className="num">{formatMoney(priced.totals.net)}</td>
               <td className="num">{formatMoney(priced.totals.vat)}</td>
             </tr>
             <tr>
-              <td colSpan={5}>
+              <td colSpan={order ? 6 : 5}>
                 <strong>{ar.invoices.totalWithVat}</strong>
               </td>
               <td colSpan={2} className="num">
@@ -388,7 +472,7 @@ function InvoiceForm({
       </label>
       <div className="row">
         <button type="submit" className="btn btn-primary">
-          {quotation ? ar.quotations.save : ar.invoices.post}
+          {quotation ? ar.quotations.save : order ? ar.salesOrders.save : ar.invoices.post}
         </button>
       </div>
     </form>
@@ -616,7 +700,7 @@ function CreditNoteForm({ invoice, onChange, send }: { invoice: SalesInvoice; on
 }
 
 /** Quotations with their status; an open one can be printed or turned into an invoice. */
-function QuotationList({ onConvert }: { onConvert: (q: Quotation) => void }) {
+function QuotationList({ onConvert }: { onConvert: (q: Quotation, to: "invoice" | "order") => void }) {
   const [quotations, setQuotations] = useState<Quotation[]>([]);
   const { send, message } = useA4();
 
@@ -656,7 +740,11 @@ function QuotationList({ onConvert }: { onConvert: (q: Quotation) => void }) {
                 <td className="num">{formatMoney(q.total)}</td>
                 <td>
                   <span className={`chip${q.status === "open" ? "" : " chip-warn"}`}>
-                    {q.status === "converted" && q.invoiceNumber !== null ? ar.quotations.convertedTo(q.invoiceNumber) : ar.quotations.statuses[q.status]}
+                    {q.status === "converted" && q.invoiceNumber !== null
+                      ? ar.quotations.convertedTo(q.invoiceNumber)
+                      : q.status === "converted" && q.orderNumber !== null
+                        ? ar.quotations.convertedToOrder(q.orderNumber)
+                        : ar.quotations.statuses[q.status]}
                   </span>
                 </td>
                 <td>
@@ -668,9 +756,107 @@ function QuotationList({ onConvert }: { onConvert: (q: Quotation) => void }) {
                       {ar.parties.pdf}
                     </button>
                     {q.status !== "converted" && (
-                      <button type="button" className="btn btn-small btn-primary" onClick={() => onConvert(q)}>
-                        {ar.quotations.convert}
-                      </button>
+                      <>
+                        <button type="button" className="btn btn-small btn-primary" onClick={() => onConvert(q, "invoice")}>
+                          {ar.quotations.convert}
+                        </button>
+                        <button type="button" className="btn btn-small" onClick={() => onConvert(q, "order")}>
+                          {ar.quotations.convertToOrder}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/** Sales orders, newest first (or only the open ones: the open orders report), with print, edit and cancel. */
+function OrderList({ onEdit }: { onEdit: (o: SalesOrder) => void }) {
+  const [orders, setOrders] = useState<SalesOrder[]>([]);
+  const [openOnly, setOpenOnly] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const { send, message } = useA4();
+
+  const reload = useCallback(async () => {
+    const r = openOnly ? await business.openSalesOrders() : await business.salesOrders();
+    if (r.ok) setOrders(r.value);
+  }, [openOnly]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  async function cancel(o: SalesOrder) {
+    const r = await business.cancelSalesOrder(o.number);
+    setError(errorText(r));
+    setDone(r.ok ? ar.salesOrders.cancelled(o.number) : null);
+    await reload();
+  }
+
+  return (
+    <section className="table-card" aria-label={ar.invoices.tabs.orders}>
+      <label className="check">
+        <input type="checkbox" checked={openOnly} onChange={(e) => setOpenOnly(e.target.checked)} />
+        {ar.salesOrders.openOnly}
+      </label>
+      {(message || error || done) && (
+        <div role={error || (message && !message.ok) ? "alert" : "status"} className={error || (message && !message.ok) ? "error" : "ok"}>
+          {error ?? done ?? message?.text}
+        </div>
+      )}
+      {orders.length === 0 ? (
+        <p className="muted empty">{ar.salesOrders.none}</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th className="col-type">{ar.salesOrders.number}</th>
+              <th className="col-type">{ar.invoices.date}</th>
+              <th>{ar.invoices.customer}</th>
+              <th>{ar.salesOrders.warehouse}</th>
+              <th className="col-type">{ar.invoices.reference}</th>
+              <th className="col-money">{ar.invoices.totalWithVat}</th>
+              <th className="col-type">{ar.salesOrders.status}</th>
+              <th className="col-actions" />
+            </tr>
+          </thead>
+          <tbody>
+            {orders.map((o) => (
+              <tr key={o.id}>
+                <td>{o.number}</td>
+                <td className="muted">{o.date}</td>
+                <td>{o.customerName}</td>
+                <td>{o.warehouseName}</td>
+                <td className="muted" dir="auto">
+                  {o.reference}
+                </td>
+                <td className="num">{formatMoney(o.total)}</td>
+                <td>
+                  <span className={`chip${o.status === "open" ? "" : " chip-warn"}`}>{ar.salesOrders.statuses[o.status]}</span>
+                </td>
+                <td>
+                  <div className="actions">
+                    <button type="button" className="btn btn-small" onClick={() => void send({ kind: "salesOrder", number: o.number, output: "print" })}>
+                      {ar.parties.print}
+                    </button>
+                    <button type="button" className="btn btn-small" onClick={() => void send({ kind: "salesOrder", number: o.number, output: "pdf" })}>
+                      {ar.parties.pdf}
+                    </button>
+                    {o.status === "open" && (
+                      <>
+                        <button type="button" className="btn btn-small" onClick={() => onEdit(o)}>
+                          {ar.salesOrders.edit}
+                        </button>
+                        <button type="button" className="btn btn-small btn-danger" onClick={() => void cancel(o)}>
+                          {ar.salesOrders.cancel}
+                        </button>
+                      </>
                     )}
                   </div>
                 </td>

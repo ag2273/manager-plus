@@ -2,6 +2,7 @@ import type { BusinessSettings } from "./books/business";
 import type { Customer } from "./books/customers";
 import type { CreditNote, SalesInvoice } from "./books/invoices";
 import type { Quotation } from "./books/quotations";
+import type { SalesOrder } from "./books/sales-orders";
 import type { PurchaseOrder } from "./books/purchase-orders";
 import type { GoodsReceipt } from "./books/goods-receipts";
 import type { Supplier } from "./books/purchases";
@@ -55,6 +56,7 @@ const TEXT = {
     quotationNumber: "رقم العرض",
     orderNumber: "رقم الأمر",
     purchaseOrder: "أمر شراء",
+    salesOrder: "أمر بيع",
     goodsReceipt: "إذن استلام",
     receiptNumber: "رقم الإذن",
     supplierDeliveryNote: "رقم إذن المورد",
@@ -103,6 +105,7 @@ const TEXT = {
     quotationNumber: "Quotation no.",
     orderNumber: "Order no.",
     purchaseOrder: "Purchase order",
+    salesOrder: "Sales order",
     goodsReceipt: "Goods receipt",
     receiptNumber: "Receipt no.",
     supplierDeliveryNote: "Supplier delivery note",
@@ -247,6 +250,46 @@ export function quotationA4(q: Quotation, settings: BusinessSettings, customer: 
     totals,
     words: amountInWords(q.total, lang),
     notes: q.notes,
+  };
+}
+
+/** A sales order to confirm to the customer: fixed prices, VAT included in the total (#121). */
+export function salesOrderA4(o: SalesOrder, settings: BusinessSettings, customer: Customer, lang: DocLang = "ar"): A4Document {
+  const t = TEXT[lang];
+  const meta = [
+    { label: t.orderNumber, value: String(o.number) },
+    { label: t.date, value: o.date },
+  ];
+  if (o.reference) meta.push({ label: t.customerReference, value: o.reference });
+  const totals: A4Document["totals"] = [];
+  if (o.discount > 0) {
+    totals.push({ label: t.grossBeforeDiscount, value: formatMoney(o.gross) });
+    totals.push({ label: t.discount, value: formatMoney(o.discount) });
+  }
+  totals.push({ label: t.netBeforeVat, value: formatMoney(o.net) });
+  if (settings.vatRegistered) totals.push({ label: t.vat, value: formatMoney(o.vat) });
+  totals.push({ label: t.total, value: formatMoney(o.total), strong: true });
+  return {
+    lang,
+    shop: shopOf(settings),
+    title: t.salesOrder,
+    meta,
+    party: buyer(customer, t.addressee),
+    columns: lineColumns(lang),
+    rows: o.lines.map((l, i) => [
+      String(i + 1),
+      lineName(l, lang),
+      l.unitName,
+      formatQuantity(l.quantity),
+      formatMoney(l.unitPrice),
+      l.discount > 0 ? formatMoney(l.discount) : "",
+      formatMoney(l.net),
+      settings.vatRegistered ? `${formatMoney(l.vat)} (${rate(l.vatRate)})` : "",
+      formatMoney(l.net + l.vat),
+    ]),
+    totals,
+    words: amountInWords(o.total, lang),
+    notes: o.notes,
   };
 }
 
