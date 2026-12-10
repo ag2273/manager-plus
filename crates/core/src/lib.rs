@@ -8,6 +8,7 @@ pub mod chart;
 pub mod currency;
 pub mod customers;
 pub mod dates;
+pub mod deliveries;
 mod dispatch;
 pub mod error;
 pub mod eta;

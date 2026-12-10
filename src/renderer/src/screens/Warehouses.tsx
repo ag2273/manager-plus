@@ -7,11 +7,12 @@ import { business, errorText, today } from "../api";
 import { ar } from "../strings";
 import { CountForm, LowStockView, MovementsView, WriteOffForm } from "./Inventory";
 import { SerialsField, splitSerials } from "./Serials";
+import { DeliverView, DeliveryList } from "./Deliveries";
 
-type Tab = "list" | "transfer" | "history" | "count" | "writeOff" | "low" | "movements";
+type Tab = "list" | "transfer" | "history" | "count" | "writeOff" | "low" | "movements" | "deliver" | "deliveries";
 
-/** Warehouses on this site, moving stock between them, and past transfers. */
-export function Warehouses({ canChange }: { canChange: boolean }) {
+/** Warehouses on this site, moving stock between them, past transfers, and deliveries against sales orders. */
+export function Warehouses({ canChange, canSeeValues }: { canChange: boolean; canSeeValues: boolean }) {
   const [tab, setTab] = useState<Tab>(canChange ? "list" : "history");
   const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
 
@@ -24,7 +25,9 @@ export function Warehouses({ canChange }: { canChange: boolean }) {
     void reload();
   }, [reload]);
 
-  const tabs: Tab[] = canChange ? ["list", "transfer", "history", "count", "writeOff", "low", "movements"] : ["history", "low", "movements"];
+  const tabs: Tab[] = canChange
+    ? ["list", "transfer", "history", "count", "writeOff", "low", "movements", "deliver", "deliveries"]
+    : ["history", "low", "movements", "deliveries"];
 
   return (
     <>
@@ -48,6 +51,8 @@ export function Warehouses({ canChange }: { canChange: boolean }) {
       {tab === "writeOff" && <WriteOffForm warehouses={warehouses.filter((w) => w.active)} />}
       {tab === "low" && <LowStockView warehouses={warehouses} canChange={canChange} />}
       {tab === "movements" && <MovementsView warehouses={warehouses} />}
+      {tab === "deliver" && <DeliverView />}
+      {tab === "deliveries" && <DeliveryList canSeeValues={canSeeValues} />}
     </>
   );
 }

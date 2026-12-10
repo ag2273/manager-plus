@@ -91,6 +91,18 @@
  },
  {
   "type": "index",
+  "name": "sales_deliveries_order",
+  "tbl_name": "sales_deliveries",
+  "sql": "CREATE INDEX sales_deliveries_order ON sales_deliveries (order_id)"
+ },
+ {
+  "type": "index",
+  "name": "sales_delivery_lines_order_line",
+  "tbl_name": "sales_delivery_lines",
+  "sql": "CREATE INDEX sales_delivery_lines_order_line ON sales_delivery_lines (order_line_id)"
+ },
+ {
+  "type": "index",
   "name": "sales_order_lines_item",
   "tbl_name": "sales_order_lines",
   "sql": "CREATE INDEX sales_order_lines_item ON sales_order_lines (item_id)"
@@ -285,6 +297,12 @@
   "type": "index",
   "name": "sqlite_autoindex_receipt_invoices_2",
   "tbl_name": "receipt_invoices",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_sales_deliveries_1",
+  "tbl_name": "sales_deliveries",
   "sql": null
  },
  {
@@ -604,6 +622,18 @@
   "name": "receipt_invoices",
   "tbl_name": "receipt_invoices",
   "sql": "CREATE TABLE receipt_invoices (\n          receipt_id INTEGER PRIMARY KEY REFERENCES sales_receipts (id),\n          return_id INTEGER NOT NULL UNIQUE REFERENCES sales_returns (id),\n          invoice_id INTEGER NOT NULL UNIQUE REFERENCES sales_invoices (id)\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_deliveries",
+  "tbl_name": "sales_deliveries",
+  "sql": "CREATE TABLE sales_deliveries (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          order_id INTEGER NOT NULL REFERENCES sales_orders (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          notes TEXT NOT NULL,\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_delivery_lines",
+  "tbl_name": "sales_delivery_lines",
+  "sql": "CREATE TABLE sales_delivery_lines (\n          id INTEGER PRIMARY KEY,\n          delivery_id INTEGER NOT NULL REFERENCES sales_deliveries (id),\n          order_line_id INTEGER NOT NULL REFERENCES sales_order_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          cost INTEGER NOT NULL\n        ) STRICT"
  },
  {
   "type": "table",

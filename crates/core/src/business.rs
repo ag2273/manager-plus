@@ -1068,6 +1068,41 @@ impl Business {
         })
     }
 
+    /** Takes goods out against an open sales order at average cost. */
+    pub fn save_delivery(
+        &self,
+        delivery: &crate::deliveries::DeliveryInput,
+    ) -> Result<crate::deliveries::SavedDelivery> {
+        let user_id = self.allow("saveDelivery")?.id;
+        self.write("saveDelivery", to_json(delivery), None, |c| {
+            crate::deliveries::save_delivery(c, delivery, user_id)
+        })
+    }
+
+    /** Delivery notes, newest first. */
+    pub fn deliveries(&self) -> Result<Vec<crate::deliveries::Delivery>> {
+        self.read("deliveries", crate::deliveries::list_deliveries)
+    }
+
+    pub fn find_delivery(&self, number: i64) -> Result<crate::deliveries::Delivery> {
+        self.read("findDelivery", |c| {
+            crate::deliveries::find_delivery(c, number)
+        })
+    }
+
+    /** What open sales orders still promise, line by line. */
+    pub fn backorders(&self) -> Result<Vec<crate::deliveries::BackorderRow>> {
+        self.read("backorders", crate::deliveries::backorders)
+    }
+
+    /** Deliveries no invoice has billed yet. */
+    pub fn delivered_not_invoiced(&self) -> Result<crate::deliveries::DeliveredNotInvoiced> {
+        self.read(
+            "deliveredNotInvoiced",
+            crate::deliveries::delivered_not_invoiced,
+        )
+    }
+
     /** What open sales orders reserve of an item, by warehouse. */
     pub fn reserved_stock(&self, item_id: i64) -> Result<StockOnHand> {
         self.read("reservedStock", |c| {

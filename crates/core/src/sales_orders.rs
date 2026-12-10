@@ -10,6 +10,7 @@ use crate::customers::{check_credit_limit, find_customer, Customer};
 use crate::dates::{assert_iso_date, IsoDate};
 use crate::error::{refuse, Result};
 use crate::invoices::{price_invoice, InvoiceLine, InvoiceLineInput, PricedInvoice};
+use crate::items::Quantity;
 use crate::ledger::Piastres;
 use crate::shares::next_number;
 use crate::stock::{
@@ -57,6 +58,8 @@ pub struct SalesOrderLine {
     pub name_ar: String,
     pub name_en: String,
     pub unit_name: String,
+    /** Taken out on delivery notes so far, in thousandths of the line's unit. */
+    pub delivered: Quantity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -71,7 +74,10 @@ pub struct SalesOrder {
     pub warehouse_name: String,
     pub reference: String,
     pub notes: String,
-    /** "open" or "cancelled". */
+    /**
+     * "open", "partly_delivered" or "delivered" while open; once cancelled, "cancelled" if
+     * nothing was delivered, else "closed" (the rest was cancelled).
+     */
     pub status: String,
     pub prepared_by: String,
     pub quotation_number: Option<i64>,
@@ -83,8 +89,15 @@ pub struct SalesOrder {
     pub lines: Vec<SalesOrderLine>,
 }
 
-/** The id of an open order, refusing a missing or cancelled one. */
-fn open_order(conn: &Connection, number: i64) -> Result<i64> {
+/** What delivery notes have taken from order line `l`, in base units. */
+pub(crate) const DELIVERED_BASE: &str =
+    "(SELECT COALESCE(SUM(d.base_quantity), 0) FROM sales_delivery_lines d WHERE d.order_line_id = l.id)";
+/** The same, in the line's unit. */
+pub(crate) const DELIVERED: &str =
+    "(SELECT COALESCE(SUM(d.quantity), 0) FROM sales_delivery_lines d WHERE d.order_line_id = l.id)";
+
+/** The id of an open order, refusing a missing, cancelled or fully delivered one. */
+pub fn open_order(conn: &Connection, number: i64) -> Result<i64> {
     let row: Option<(i64, String)> = conn
         .query_row(
             "SELECT id, status FROM sales_orders WHERE number = ?",
@@ -98,8 +111,21 @@ fn open_order(conn: &Connection, number: i64) -> Result<i64> {
             "order_not_open",
             format!("Sales order {number} is {status}"),
         ),
+        Some((id, _)) if still_to_deliver(conn, id)? == 0 => refuse(
+            "order_not_open",
+            format!("Sales order {number} is fully delivered"),
+        ),
         Some((id, _)) => Ok(id),
     }
+}
+
+/** Base units the order's lines still promise. */
+fn still_to_deliver(conn: &Connection, order_id: i64) -> Result<Quantity> {
+    Ok(conn.query_row(
+        &format!("SELECT COALESCE(SUM(l.base_quantity - {DELIVERED_BASE}), 0) FROM sales_order_lines l WHERE l.order_id = ?"),
+        [order_id],
+        |r| r.get(0),
+    )?)
 }
 
 /** What the customer's other open orders come to, VAT included. */
@@ -159,6 +185,21 @@ fn checked(
     Ok((customer, lines, priced))
 }
 
+fn insert_line(
+    conn: &Connection,
+    order_id: i64,
+    given: &InvoiceLineInput,
+    l: &InvoiceLine,
+) -> Result<()> {
+    let base_quantity = to_base_quantity(conn, &given.unit_line())?;
+    conn.execute(
+        "INSERT INTO sales_order_lines (order_id, item_id, unit, quantity, base_quantity, unit_price, discount)
+         VALUES (?, ?, ?, ?, ?, ?, ?)",
+        params![order_id, l.item_id, l.unit, l.quantity, base_quantity, l.unit_price, l.discount],
+    )?;
+    Ok(())
+}
+
 /** Writes the order's lines; the items now ordered beyond what the warehouse has available. */
 fn write_lines(
     conn: &Connection,
@@ -168,13 +209,65 @@ fn write_lines(
     priced: &PricedInvoice,
 ) -> Result<Vec<i64>> {
     for (given, l) in lines.iter().zip(&priced.lines) {
-        let base_quantity = to_base_quantity(conn, &given.unit_line())?;
+        insert_line(conn, order_id, given, l)?;
+    }
+    short_items(conn, warehouse_id, priced)
+}
+
+/** Lines already delivered keep their item, unit and price; the rest is replaced (decision 15). */
+fn rewrite_lines(
+    conn: &Connection,
+    order_id: i64,
+    lines: &[InvoiceLineInput],
+    priced: &PricedInvoice,
+) -> Result<()> {
+    type Kept = (i64, i64, String, Quantity, Piastres, Piastres);
+    let delivered: Vec<Kept> = conn
+        .prepare_cached(&format!(
+            "SELECT l.id, l.item_id, l.unit, {DELIVERED}, l.unit_price, l.discount FROM sales_order_lines l
+              WHERE l.order_id = ? AND {DELIVERED} > 0 ORDER BY l.id"
+        ))?
+        .query_map([order_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut used = vec![false; lines.len()];
+    for (line_id, item_id, unit, taken, unit_price, discount) in &delivered {
+        let found = priced
+            .lines
+            .iter()
+            .enumerate()
+            .find(|(i, l)| !used[*i] && l.item_id == *item_id && &l.unit == unit);
+        let Some((i, l)) = found else {
+            return refuse(
+                "order_line_delivered",
+                format!("Line {line_id} has deliveries and must stay on the order"),
+            );
+        };
+        if l.quantity < *taken || l.unit_price != *unit_price || l.discount != *discount {
+            return refuse(
+                "order_line_delivered",
+                format!("Line {line_id} has deliveries: only its undelivered quantity can change"),
+            );
+        }
+        used[i] = true;
+        let base_quantity = to_base_quantity(conn, &lines[i].unit_line())?;
         conn.execute(
-            "INSERT INTO sales_order_lines (order_id, item_id, unit, quantity, base_quantity, unit_price, discount)
-             VALUES (?, ?, ?, ?, ?, ?, ?)",
-            params![order_id, l.item_id, l.unit, l.quantity, base_quantity, l.unit_price, l.discount],
+            "UPDATE sales_order_lines SET quantity = ?, base_quantity = ? WHERE id = ?",
+            params![l.quantity, base_quantity, line_id],
         )?;
     }
+    conn.execute(
+        &format!("DELETE FROM sales_order_lines AS l WHERE l.order_id = ? AND {DELIVERED} = 0"),
+        [order_id],
+    )?;
+    for (i, (given, l)) in lines.iter().zip(&priced.lines).enumerate() {
+        if !used[i] {
+            insert_line(conn, order_id, given, l)?;
+        }
+    }
+    Ok(())
+}
+
+fn short_items(conn: &Connection, warehouse_id: i64, priced: &PricedInvoice) -> Result<Vec<i64>> {
     let mut short = Vec::new();
     for l in &priced.lines {
         if !short.contains(&l.item_id)
@@ -273,8 +366,8 @@ pub fn update_sales_order(
             id
         ],
     )?;
-    conn.execute("DELETE FROM sales_order_lines WHERE order_id = ?", [id])?;
-    let short = write_lines(conn, id, input.warehouse_id, &lines, &priced)?;
+    rewrite_lines(conn, id, &lines, &priced)?;
+    let short = short_items(conn, input.warehouse_id, &priced)?;
     Ok(SavedSalesOrder {
         number,
         total: priced.total,
@@ -282,7 +375,7 @@ pub fn update_sales_order(
     })
 }
 
-/** Cancels an open order: its reservation is released. */
+/** Cancels an open order, or closes a part-delivered one: its reservation is released. */
 pub fn cancel_sales_order(conn: &Connection, number: i64) -> Result<()> {
     let id = open_order(conn, number)?;
     conn.execute(
@@ -329,6 +422,7 @@ struct Stored {
     name_ar: String,
     name_en: String,
     unit_name: String,
+    delivered: Quantity,
 }
 
 fn stored_lines(conn: &Connection, order_id: i64) -> Result<(IsoDate, Vec<Stored>)> {
@@ -338,12 +432,12 @@ fn stored_lines(conn: &Connection, order_id: i64) -> Result<(IsoDate, Vec<Stored
         |r| r.get(0),
     )?;
     let lines = conn
-        .prepare_cached(
-            "SELECT l.id, l.item_id, l.unit, l.quantity, l.unit_price, l.discount, i.name_ar, i.name_en, u.name
+        .prepare_cached(&format!(
+            "SELECT l.id, l.item_id, l.unit, l.quantity, l.unit_price, l.discount, i.name_ar, i.name_en, u.name, {DELIVERED}
                FROM sales_order_lines l JOIN items i ON i.id = l.item_id
                JOIN item_units u ON u.item_id = l.item_id AND u.kind = l.unit
-              WHERE l.order_id = ? ORDER BY l.id",
-        )?
+              WHERE l.order_id = ? ORDER BY l.id"
+        ))?
         .query_map([order_id], |r| {
             Ok(Stored {
                 line_id: r.get(0)?,
@@ -358,6 +452,7 @@ fn stored_lines(conn: &Connection, order_id: i64) -> Result<(IsoDate, Vec<Stored
                 name_ar: r.get(6)?,
                 name_en: r.get(7)?,
                 unit_name: r.get(8)?,
+                delivered: r.get(9)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -383,8 +478,19 @@ fn with_lines(conn: &Connection, mut o: SalesOrder) -> Result<SalesOrder> {
             name_ar: s.name_ar,
             name_en: s.name_en,
             unit_name: s.unit_name,
+            delivered: s.delivered,
         })
         .collect();
+    let any = o.lines.iter().any(|l| l.delivered > 0);
+    let all = o.lines.iter().all(|l| l.delivered >= l.line.quantity);
+    o.status = match (o.status.as_str(), any, all) {
+        ("cancelled", true, _) => "closed",
+        ("cancelled", false, _) => "cancelled",
+        (_, true, true) => "delivered",
+        (_, true, false) => "partly_delivered",
+        _ => "open",
+    }
+    .into();
     Ok(o)
 }
 
@@ -420,8 +526,8 @@ pub fn find_sales_order(conn: &Connection, number: i64) -> Result<SalesOrder> {
 
 fn reserved_in(conn: &Connection, item_id: i64, warehouse_id: i64) -> Result<i64> {
     Ok(conn.query_row(
-        "SELECT COALESCE(SUM(l.base_quantity), 0) FROM sales_order_lines l JOIN sales_orders o ON o.id = l.order_id
-          WHERE l.item_id = ? AND o.warehouse_id = ? AND o.status = 'open'",
+        &format!("SELECT COALESCE(SUM(l.base_quantity - {DELIVERED_BASE}), 0) FROM sales_order_lines l JOIN sales_orders o ON o.id = l.order_id
+          WHERE l.item_id = ? AND o.warehouse_id = ? AND o.status = 'open'"),
         params![item_id, warehouse_id],
         |r| r.get(0),
     )?)
@@ -429,12 +535,12 @@ fn reserved_in(conn: &Connection, item_id: i64, warehouse_id: i64) -> Result<i64
 
 fn reserved_by_warehouse(conn: &Connection, item_id: i64) -> Result<Vec<WarehouseQuantity>> {
     Ok(conn
-        .prepare_cached(
-            "SELECT o.warehouse_id, SUM(l.base_quantity)
+        .prepare_cached(&format!(
+            "SELECT o.warehouse_id, SUM(l.base_quantity - {DELIVERED_BASE})
                FROM sales_order_lines l JOIN sales_orders o ON o.id = l.order_id
               WHERE l.item_id = ? AND o.status = 'open'
-              GROUP BY o.warehouse_id HAVING SUM(l.base_quantity) > 0 ORDER BY o.warehouse_id",
-        )?
+              GROUP BY o.warehouse_id HAVING SUM(l.base_quantity - {DELIVERED_BASE}) > 0 ORDER BY o.warehouse_id"
+        ))?
         .query_map([item_id], |r| {
             Ok(WarehouseQuantity {
                 warehouse_id: r.get(0)?,

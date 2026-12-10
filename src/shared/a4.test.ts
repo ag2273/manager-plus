@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import books from "./__fixtures__/books/a4.json";
-import { a4Html, creditNoteA4, deliveryNoteA4, goodsReceiptA4, invoiceA4, purchaseOrderA4, quotationA4, salesOrderA4, statementA4 } from "./a4";
+import { a4Html, creditNoteA4, deliveryA4, deliveryNoteA4, goodsReceiptA4, invoiceA4, purchaseOrderA4, quotationA4, salesOrderA4, statementA4 } from "./a4";
 import type { CreditNote, SalesInvoice } from "./books/invoices";
 import type { Customer } from "./books/customers";
 import type { BusinessSettings } from "./books/business";
@@ -8,6 +8,7 @@ import type { Quotation } from "./books/quotations";
 import type { PurchaseOrder } from "./books/purchase-orders";
 import type { SalesOrder } from "./books/sales-orders";
 import type { GoodsReceipt } from "./books/goods-receipts";
+import type { Delivery } from "./books/deliveries";
 import type { Supplier } from "./books/purchases";
 import type { Statement } from "./books/settlements";
 
@@ -119,5 +120,26 @@ describe("goods receipts", () => {
     expect(doc.rows).toEqual([["1", "راوتر واي فاي 6", "قطعة", "3"]]);
     expect(doc.totals).toEqual([]);
     expect(a4Html(doc)).not.toContain("900.00");
+  });
+});
+
+describe("delivery notes against a sales order", () => {
+  test("a delivery shows the order, the warehouse and the quantities, with prices only when asked", () => {
+    const delivery = books.delivery as Delivery;
+    const bare = deliveryA4(delivery, settings, books.customer as Customer, false);
+    expect(bare.title).toBe("إذن تسليم");
+    expect(bare.party?.name).toBe("شركة الأمل للتجارة");
+    expect(bare.meta).toContainEqual({ label: "رقم إذن التسليم", value: "1" });
+    expect(bare.meta).toContainEqual({ label: "رقم الأمر", value: "1" });
+    expect(bare.meta).toContainEqual({ label: "مرجع العميل", value: "PO-22" });
+    expect(bare.rows).toEqual([["1", "راوتر واي فاي 6", "قطعة", "1"]]);
+    expect(bare.totals).toEqual([]);
+    expect(bare.notes).toContain("الدفعة الأولى");
+
+    const priced = deliveryA4(delivery, settings, books.customer as Customer, true);
+    expect(priced.columns.map((c) => c.label)).toEqual(["م", "الصنف", "الوحدة", "الكمية", "سعر الوحدة", "الصافي"]);
+    expect(priced.rows).toEqual([["1", "راوتر واي فاي 6", "قطعة", "1", "1,200.00", "1,200.00"]]);
+    expect(priced.totals).toEqual([{ label: "الصافي قبل الضريبة", value: "1,200.00", strong: true }]);
+    expect(deliveryA4(delivery, settings, books.customer as Customer, false, "en").title).toBe("Delivery note");
   });
 });
