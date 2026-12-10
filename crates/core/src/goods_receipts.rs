@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
-use crate::currency::{to_egp, Rate};
+use crate::currency::{assert_rate, to_egp, Rate};
 use crate::dates::{assert_iso_date, IsoDate};
 use crate::error::{refuse, Result};
 use crate::items::{Quantity, ONE_BASE_UNIT};
@@ -57,6 +57,9 @@ pub struct GoodsReceiptInput {
     pub reference: String,
     #[serde(default)]
     pub notes: String,
+    /** EGP per unit of a foreign order's currency, in millionths; the order's when left out. */
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate: Option<f64>,
     pub lines: Vec<GoodsReceiptLineInput>,
 }
 
@@ -258,11 +261,15 @@ pub fn save_goods_receipt(
 ) -> Result<i64> {
     assert_iso_date(&input.date)?;
     let order_id = open_order(conn, input.order_number)?;
-    let (default_warehouse, rate, supplier_name): (i64, Rate, String) = conn.query_row(
-        "SELECT o.warehouse_id, o.rate, s.name FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id WHERE o.id = ?",
+    let (default_warehouse, order_rate, currency, supplier_name): (i64, Rate, String, String) = conn.query_row(
+        "SELECT o.warehouse_id, o.rate, o.currency, s.name FROM purchase_orders o JOIN suppliers s ON s.id = o.supplier_id WHERE o.id = ?",
         [order_id],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
+    let rate = match input.rate {
+        Some(r) => assert_rate(&currency, r)?,
+        None => order_rate,
+    };
     let warehouse_id = input.warehouse_id.unwrap_or(default_warehouse);
     active_warehouse(conn, warehouse_id)?;
     if input.lines.is_empty() {
@@ -1070,6 +1077,17 @@ pub fn void_goods_receipt(conn: &Connection, number: i64, date: &str) -> Result<
         return refuse(
             "goods_receipt_has_returns",
             format!("Goods receipt {number} has return notes"),
+        );
+    }
+    let shipped: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM import_shipment_receipts WHERE receipt_id = ?",
+        [receipt.id],
+        |r| r.get(0),
+    )?;
+    if shipped > 0 {
+        return refuse(
+            "goods_receipt_in_shipment",
+            format!("Goods receipt {number} is in an import shipment"),
         );
     }
     let lines: Vec<(i64, i64, Quantity, Piastres)> = conn

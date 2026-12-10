@@ -96,6 +96,7 @@ fn received(s: &Shop, lines: Vec<GoodsReceiptLineInput>) -> Vec<i64> {
             date: "2026-03-05".into(),
             order_number: 1,
             warehouse_id: None,
+            rate: None,
             reference: String::new(),
             notes: String::new(),
             lines,

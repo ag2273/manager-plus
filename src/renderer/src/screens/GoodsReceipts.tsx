@@ -23,6 +23,8 @@ export function ReceiptForm({ order, onSaved }: { order: PurchaseOrder; onSaved:
   const [date, setDate] = useState(today());
   const [reference, setReference] = useState("");
   const [notes, setNotes] = useState("");
+  const foreign = order.currency !== "EGP";
+  const [rateText, setRateText] = useState(foreign ? formatRate(order.rate) : "");
   const left = (l: PurchaseOrder["lines"][number]) => Math.max(l.quantity - l.received, 0);
   const [quantities, setQuantities] = useState<Record<number, string>>(() => Object.fromEntries(order.lines.map((l) => [l.lineId, left(l) > 0 ? formatQuantity(left(l)) : ""])));
   const [serials, setSerials] = useState<Record<number, string>>({});
@@ -53,6 +55,11 @@ export function ReceiptForm({ order, onSaved }: { order: PurchaseOrder; onSaved:
         ...(given.length > 0 ? { serials: given } : {}),
       });
     }
+    const rate = foreign ? parseRate(rateText) : null;
+    if (foreign && rate === null) {
+      setError(ar.errors["rate_invalid"]!);
+      return;
+    }
     setSaving(true);
     const result = await business.saveGoodsReceipt({
       date,
@@ -60,6 +67,7 @@ export function ReceiptForm({ order, onSaved }: { order: PurchaseOrder; onSaved:
       warehouseId,
       reference,
       notes,
+      ...(rate !== null ? { rate } : {}),
       lines,
     });
     setSaving(false);
@@ -99,6 +107,12 @@ export function ReceiptForm({ order, onSaved }: { order: PurchaseOrder; onSaved:
           {ar.goodsReceipts.reference}
           <input dir="auto" value={reference} onChange={(e) => setReference(e.target.value)} />
         </label>
+        {foreign && (
+          <label className="field narrow">
+            {ar.goodsReceipts.receiptRate(order.currency)}
+            <input dir="ltr" inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value)} />
+          </label>
+        )}
       </div>
       <table className="lines">
         <thead>
@@ -619,7 +633,8 @@ function VoidForm({ receipt, onVoided, onCancel }: { receipt: GoodsReceipt; onVo
 function ReceiptInvoiceForm({ receipts, onPosted }: { receipts: GoodsReceipt[]; onPosted: () => void | Promise<void> }) {
   const currency = receipts[0]!.currency;
   const foreign = currency !== "EGP";
-  const lines = receipts.flatMap((g) => g.lines);
+  // What each receipt kept after returns to the supplier; a line sent back in full is not billed.
+  const lines = receipts.flatMap((g) => g.lines).flatMap((l) => (l.quantity > l.returned ? [{ ...l, quantity: l.quantity - l.returned }] : []));
   const [date, setDate] = useState(today());
   const [reference, setReference] = useState("");
   const [rateText, setRateText] = useState(foreign ? formatRate(receipts[0]!.rate) : "");

@@ -38,6 +38,9 @@ pub struct ImportShipmentInput {
     /** The bill of lading or customs declaration number. */
     pub reference: String,
     pub purchase_invoice_ids: Vec<i64>,
+    /** Goods receipts whose goods the shipment brought, by number (#118). */
+    #[serde(default)]
+    pub goods_receipt_numbers: Vec<i64>,
     /** How the costs are shared over the item lines: "value" or "quantity". */
     pub spread_by: String,
     pub costs: Vec<ShipmentCostInput>,
@@ -60,7 +63,7 @@ pub struct ShipmentLine {
     pub name_ar: String,
     /** In thousandths of the item's base unit. */
     pub quantity: Quantity,
-    /** The goods' cost in EGP, as the purchase invoice put it into stock. */
+    /** The goods' cost in EGP, as the purchase invoice or goods receipt put it into stock. */
     pub goods: Piastres,
     pub allocated: Piastres,
     /** Goods plus allocated costs, per one base unit. */
@@ -77,6 +80,7 @@ pub struct ImportShipment {
     pub reference: String,
     pub spread_by: String,
     pub purchase_invoice_ids: Vec<i64>,
+    pub goods_receipt_numbers: Vec<i64>,
     pub cost_lines: Vec<ShipmentCost>,
     /** The goods in EGP, the costs spread over them (without VAT), and the VAT paid on the costs. */
     pub goods: Piastres,
@@ -120,8 +124,14 @@ fn whole(amount: f64) -> Result<Piastres> {
     }
 }
 
+/** Where a costed line came from. */
+enum Line {
+    Purchase(i64),
+    Receipt(i64),
+}
+
 struct Bought {
-    id: i64,
+    id: Line,
     item_id: i64,
     warehouse_id: i64,
     base: Quantity,
@@ -149,10 +159,10 @@ pub fn post_import_shipment(
     user_id: i64,
 ) -> Result<i64> {
     assert_iso_date(&input.date)?;
-    if input.purchase_invoice_ids.is_empty() {
+    if input.purchase_invoice_ids.is_empty() && input.goods_receipt_numbers.is_empty() {
         return refuse(
             "shipment_needs_invoices",
-            "A shipment needs at least one purchase invoice",
+            "A shipment needs at least one purchase invoice or goods receipt",
         );
     }
     if input.costs.is_empty() {
@@ -216,7 +226,16 @@ pub fn post_import_shipment(
                 |_| Ok(()),
             )
             .optional()?;
-        if taken.is_some() {
+        // Or its goods were costed through the receipts it billed.
+        let receipts_taken = conn
+            .query_row(
+                "SELECT 1 FROM goods_receipt_invoices x JOIN import_shipment_receipts r ON r.receipt_id = x.receipt_id
+                  WHERE x.purchase_invoice_id = ? LIMIT 1",
+                [id],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if taken.is_some() || receipts_taken.is_some() {
             return refuse(
                 "invoice_in_shipment",
                 format!("Purchase invoice {id} is already in a shipment"),
@@ -227,7 +246,7 @@ pub fn post_import_shipment(
                 let (quantity, size, net, rate): (i64, i64, i64, i64) =
                     (r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?);
                 Ok(Bought {
-                    id: r.get(0)?,
+                    id: Line::Purchase(r.get(0)?),
                     item_id: r.get(1)?,
                     warehouse_id: r.get(2)?,
                     base: mul_div_round(quantity, size, ONE_UNIT),
@@ -236,6 +255,64 @@ pub fn post_import_shipment(
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         lines.extend(rows);
+    }
+    let receipt_numbers = unique(&input.goods_receipt_numbers);
+    let mut receipt_ids = Vec::with_capacity(receipt_numbers.len());
+    for &number in &receipt_numbers {
+        let row: Option<(i64, Option<String>, Option<i64>)> = conn
+            .query_row(
+                "SELECT r.id, r.voided_on,
+                        (SELECT x.purchase_invoice_id FROM goods_receipt_invoices x WHERE x.receipt_id = r.id)
+                   FROM goods_receipts r WHERE r.number = ?",
+                [number],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((receipt_id, voided_on, invoice_id)) = row else {
+            return refuse(
+                "goods_receipt_not_found",
+                format!("No goods receipt number {number}"),
+            );
+        };
+        if voided_on.is_some() {
+            return refuse(
+                "goods_receipt_voided",
+                format!("Goods receipt {number} is void"),
+            );
+        }
+        let taken = conn
+            .query_row(
+                "SELECT 1 FROM import_shipment_receipts WHERE receipt_id = ?1
+                 UNION ALL SELECT 1 FROM import_shipment_invoices WHERE purchase_invoice_id = ?2",
+                params![receipt_id, invoice_id],
+                |_| Ok(()),
+            )
+            .optional()?;
+        if taken.is_some() {
+            return refuse(
+                "receipt_in_shipment",
+                format!("Goods receipt {number} is already in a shipment"),
+            );
+        }
+        let rows = conn
+            .prepare_cached(
+                "SELECT k.line_id, l.item_id, r.warehouse_id, k.base_quantity, k.value
+                   FROM goods_receipt_kept k JOIN purchase_order_lines l ON l.id = k.order_line_id
+                   JOIN goods_receipts r ON r.id = k.receipt_id
+                  WHERE k.receipt_id = ? AND k.quantity > 0 ORDER BY k.line_id",
+            )?
+            .query_map([receipt_id], |r| {
+                Ok(Bought {
+                    id: Line::Receipt(r.get(0)?),
+                    item_id: r.get(1)?,
+                    warehouse_id: r.get(2)?,
+                    base: r.get(3)?,
+                    goods: r.get(4)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        lines.extend(rows);
+        receipt_ids.push(receipt_id);
     }
     let weights: Vec<i64> = lines
         .iter()
@@ -326,6 +403,12 @@ pub fn post_import_shipment(
             params![id, invoice_id],
         )?;
     }
+    for receipt_id in &receipt_ids {
+        conn.execute(
+            "INSERT INTO import_shipment_receipts (shipment_id, receipt_id) VALUES (?, ?)",
+            params![id, receipt_id],
+        )?;
+    }
     for (c, (amount, vat, _)) in input.costs.iter().zip(&costs) {
         conn.execute(
             "INSERT INTO import_shipment_costs (shipment_id, kind, supplier_id, amount, vat) VALUES (?, ?, ?, ?, ?)",
@@ -333,10 +416,17 @@ pub fn post_import_shipment(
         )?;
     }
     for ((l, &share), &(to_stock, to_cost_of_sales)) in lines.iter().zip(&allocated).zip(&split) {
-        conn.execute(
-            "INSERT INTO import_shipment_lines (shipment_id, purchase_line_id, allocated, to_stock, to_cost_of_sales) VALUES (?, ?, ?, ?, ?)",
-            params![id, l.id, share, to_stock, to_cost_of_sales],
-        )?;
+        match l.id {
+            Line::Purchase(line_id) => conn.execute(
+                "INSERT INTO import_shipment_lines (shipment_id, purchase_line_id, allocated, to_stock, to_cost_of_sales) VALUES (?, ?, ?, ?, ?)",
+                params![id, line_id, share, to_stock, to_cost_of_sales],
+            )?,
+            Line::Receipt(line_id) => conn.execute(
+                "INSERT INTO import_shipment_receipt_lines (shipment_id, receipt_line_id, quantity, goods, allocated, to_stock, to_cost_of_sales)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                params![id, line_id, l.base, l.goods, share, to_stock, to_cost_of_sales],
+            )?,
+        };
         // A value-only movement: no units move, the units held carry the cost.
         if to_stock != 0 {
             insert_movement(
@@ -371,6 +461,16 @@ pub fn list_import_shipments(conn: &Connection) -> Result<Vec<ImportShipment>> {
         "SELECT c.kind, c.supplier_id, s.name, c.amount, c.vat
            FROM import_shipment_costs c JOIN suppliers s ON s.id = c.supplier_id WHERE c.shipment_id = ? ORDER BY c.id",
     )?;
+    let mut receipts = conn.prepare(
+        "SELECT r.number FROM import_shipment_receipts x JOIN goods_receipts r ON r.id = x.receipt_id
+          WHERE x.shipment_id = ? ORDER BY r.number",
+    )?;
+    let mut receipt_lines = conn.prepare(
+        "SELECT l.item_id, i.name_ar, x.quantity, x.goods, x.allocated, x.to_cost_of_sales
+           FROM import_shipment_receipt_lines x JOIN goods_receipt_lines g ON g.id = x.receipt_line_id
+           JOIN purchase_order_lines l ON l.id = g.order_line_id JOIN items i ON i.id = l.item_id
+          WHERE x.shipment_id = ? ORDER BY x.id",
+    )?;
     let mut lines = conn.prepare(
         "SELECT l.item_id, i.name_ar, l.quantity, COALESCE(u.size, 1000), l.net, p.rate, x.allocated, x.to_cost_of_sales
            FROM import_shipment_lines x JOIN purchase_invoice_lines l ON l.id = x.purchase_line_id
@@ -391,7 +491,7 @@ pub fn list_import_shipments(conn: &Connection) -> Result<Vec<ImportShipment>> {
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
-            let shipment_lines: Vec<ShipmentLine> = lines
+            let mut shipment_lines: Vec<ShipmentLine> = lines
                 .query_map([id], |r| {
                     let (quantity, size, net, rate): (i64, i64, i64, i64) =
                         (r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?);
@@ -413,6 +513,29 @@ pub fn list_import_shipments(conn: &Connection) -> Result<Vec<ImportShipment>> {
                     })
                 })?
                 .collect::<rusqlite::Result<_>>()?;
+            let from_receipts: Vec<ShipmentLine> = receipt_lines
+                .query_map([id], |r| {
+                    let (quantity, goods, allocated): (i64, i64, i64) =
+                        (r.get(2)?, r.get(3)?, r.get(4)?);
+                    Ok(ShipmentLine {
+                        item_id: r.get(0)?,
+                        name_ar: r.get(1)?,
+                        quantity,
+                        goods,
+                        allocated,
+                        landed_unit_cost: if quantity == 0 {
+                            0
+                        } else {
+                            mul_div_round(goods + allocated, ONE_UNIT, quantity)
+                        },
+                        to_cost_of_sales: r.get(5)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            shipment_lines.extend(from_receipts);
+            let goods_receipt_numbers = receipts
+                .query_map([id], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
             let purchase_invoice_ids = invoices
                 .query_map([id], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
@@ -423,6 +546,7 @@ pub fn list_import_shipments(conn: &Connection) -> Result<Vec<ImportShipment>> {
                 reference,
                 spread_by,
                 purchase_invoice_ids,
+                goods_receipt_numbers,
                 goods: shipment_lines.iter().map(|l| l.goods).sum(),
                 costs: cost_lines.iter().map(|c| c.amount).sum(),
                 vat: cost_lines.iter().map(|c| c.vat).sum(),

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { GoodsReceipt } from "../../../shared/books/goods-receipts";
 import type { PurchaseInvoice, Supplier } from "../../../shared/books/purchases";
 import type { ImportShipment, ShipmentCostKind, SpreadBy } from "../../../shared/books/shipments";
 import { formatMoney, parseMoney } from "../../../shared/money";
@@ -17,23 +18,29 @@ export function Shipments({ suppliers }: { suppliers: Supplier[] }) {
   const [date, setDate] = useState(today());
   const [reference, setReference] = useState("");
   const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [receipts, setReceipts] = useState<GoodsReceipt[]>([]);
+  const [pickedReceipts, setPickedReceipts] = useState<Set<number>>(new Set());
   const [spreadBy, setSpreadBy] = useState<SpreadBy>("value");
   const [costs, setCosts] = useState<CostDraft[]>([emptyCost("customs_duty"), emptyCost("freight")]);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const [i, s] = await Promise.all([business.purchaseInvoices(), business.importShipments()]);
+    const [i, s, g] = await Promise.all([business.purchaseInvoices(), business.importShipments(), business.goodsReceipts()]);
     if (i.ok) setInvoices(i.value);
     if (s.ok) setShipments(s.value);
+    if (g.ok) setReceipts(g.value);
   }, []);
 
   useEffect(() => {
     void reload();
   }, [reload]);
 
+  // Goods are costed by one shipment: through their receipt or through the invoice that billed it.
   const shipped = new Set(shipments.flatMap((s) => s.purchaseInvoiceIds));
-  const open = invoices.filter((i) => !shipped.has(i.id));
+  const shippedReceipts = new Set(shipments.flatMap((s) => s.goodsReceiptNumbers));
+  const open = invoices.filter((i) => !shipped.has(i.id) && !i.goodsReceipts.some((n) => shippedReceipts.has(n)));
+  const openReceipts = receipts.filter((g) => g.voidedOn === null && !shippedReceipts.has(g.number) && (g.invoiceId === null || !shipped.has(g.invoiceId)));
   const payees = suppliers.filter((s) => s.active && s.currency === "EGP");
   const supplierName = (id: number) => suppliers.find((s) => s.id === id)?.name ?? "";
   const setCost = (index: number, change: Partial<CostDraft>) => setCosts(costs.map((c, i) => (i === index ? { ...c, ...change } : c)));
@@ -56,11 +63,12 @@ export function Shipments({ suppliers }: { suppliers: Supplier[] }) {
       }
       lines.push({ kind: c.kind, payeeId: c.payeeId, amount, vat });
     }
-    const result = await business.postImportShipment({ date, reference, purchaseInvoiceIds: [...picked], spreadBy, costs: lines });
+    const result = await business.postImportShipment({ date, reference, purchaseInvoiceIds: [...picked], goodsReceiptNumbers: [...pickedReceipts], spreadBy, costs: lines });
     setError(errorText(result));
     if (result.ok) {
       setDone(ar.shipments.posted);
       setPicked(new Set());
+      setPickedReceipts(new Set());
       setReference("");
       setCosts([emptyCost("customs_duty"), emptyCost("freight")]);
       await reload();
@@ -119,6 +127,27 @@ export function Shipments({ suppliers }: { suppliers: Supplier[] }) {
             </label>
           ))}
         </fieldset>
+        {openReceipts.length > 0 && (
+          <fieldset className="stack" aria-label={ar.shipments.receipts}>
+            <legend className="small strong">{ar.shipments.receipts}</legend>
+            {openReceipts.map((g) => (
+              <label key={g.id} className="check">
+                <input
+                  type="checkbox"
+                  checked={pickedReceipts.has(g.number)}
+                  onChange={(e) => {
+                    const next = new Set(pickedReceipts);
+                    if (e.target.checked) next.add(g.number);
+                    else next.delete(g.number);
+                    setPickedReceipts(next);
+                  }}
+                />
+                {ar.shipments.receipt(g.number)} · {g.date} · {g.supplierName}
+                {g.reference && ` · ${g.reference}`} · {formatMoney(g.value)}
+              </label>
+            ))}
+          </fieldset>
+        )}
         <table className="lines">
           <thead>
             <tr>

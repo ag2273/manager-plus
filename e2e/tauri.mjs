@@ -176,6 +176,18 @@ try {
   });
   check(sentBack === true, "a return to the supplier and a voided receipt go through the Rust core");
 
+  // An import shipment on a goods receipt (#118): its costs go into the cost of what the receipt kept.
+  const landed = await run(session, async () => {
+    const receipt = (await window.api.call("goodsReceipts", [])).value.find((g) => g.reference === "DN-6");
+    const payee = (await window.api.call("suppliers", [])).value.find((x) => x.currency === "EGP").id;
+    const id = await window.api.call("postImportShipment", [
+      { date: "2026-02-07", reference: "BL-3", purchaseInvoiceIds: [], goodsReceiptNumbers: [receipt.number], spreadBy: "value", costs: [{ kind: "freight", payeeId: payee, amount: 10000, vat: 0 }] },
+    ]);
+    const shipment = (await window.api.call("importShipments", [])).value.find((x) => x.id === id.value);
+    return id.ok && shipment.goodsReceiptNumbers[0] === receipt.number && shipment.costs === 10000;
+  });
+  check(landed === true, "an import shipment spreads its costs over a goods receipt through the Rust core");
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;

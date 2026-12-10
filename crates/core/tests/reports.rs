@@ -444,6 +444,7 @@ mod vat {
                 date: "2026-03-07".into(),
                 reference: "BL-1".into(),
                 purchase_invoice_ids: vec![imported],
+                goods_receipt_numbers: vec![],
                 spread_by: "value".into(),
                 costs: vec![ShipmentCostInput {
                     kind: "customs_duty".into(),

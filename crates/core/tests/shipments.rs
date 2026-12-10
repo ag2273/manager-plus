@@ -102,6 +102,7 @@ impl Setup {
             date: "2026-03-10".into(),
             reference: String::new(),
             purchase_invoice_ids: vec![self.invoice],
+            goods_receipt_numbers: vec![],
             spread_by: "value".into(),
             costs: self.costs(),
         }

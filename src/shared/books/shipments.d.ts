@@ -17,6 +17,8 @@ export type ImportShipmentInput = {
     /** The bill of lading or customs declaration number. */
     reference: string;
     purchaseInvoiceIds: number[];
+    /** Goods receipts whose goods the shipment brought, by number (#118). */
+    goodsReceiptNumbers?: number[];
     spreadBy: SpreadBy;
     costs: ShipmentCostInput[];
 };
@@ -25,7 +27,7 @@ export type ShipmentLine = {
     nameAr: string;
     /** In thousandths of the item's base unit. */
     quantity: Quantity;
-    /** The goods' cost in EGP, as the purchase invoice put it into stock. */
+    /** The goods' cost in EGP, as the purchase invoice or goods receipt put it into stock. */
     goods: Piastres;
     allocated: Piastres;
     /** Goods plus allocated costs, per one base unit. */
@@ -39,6 +41,7 @@ export type ImportShipment = {
     reference: string;
     spreadBy: SpreadBy;
     purchaseInvoiceIds: number[];
+    goodsReceiptNumbers: number[];
     costLines: (ShipmentCostInput & {
         payee: string;
     })[];
