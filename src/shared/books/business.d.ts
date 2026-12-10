@@ -28,6 +28,7 @@ import type { OpeningStockLine, StockOnHand, Transfer, TransferInput, Warehouse 
 import type { AuditEntry, NewUser, User, UserChanges } from "./users";
 import type { SetupStatus } from "./setup";
 import type { PurchaseOrder, PurchaseOrderInput } from "./purchase-orders";
+import type { SalesOrder, SalesOrderInput, SavedSalesOrder } from "./sales-orders";
 export type BusinessSettings = {
     name: string;
     address: string;
@@ -210,6 +211,21 @@ export declare class Business {
     findPurchaseOrder(number: number): PurchaseOrder;
     /** What open purchase orders still expect of an item, by warehouse. */
     incomingStock(itemId: number): StockOnHand;
+    /** Saves a sales order; it posts nothing and reserves its quantities. */
+    saveSalesOrder(order: SalesOrderInput): SavedSalesOrder;
+    /** Replaces an open sales order's details and lines, keeping its number. */
+    updateSalesOrder(number: number, order: SalesOrderInput): SavedSalesOrder;
+    /** Cancels an open sales order, releasing its reservation. */
+    cancelSalesOrder(number: number): void;
+    /** Sales orders, newest first, cancelled ones too. */
+    salesOrders(): SalesOrder[];
+    /** Open sales orders, oldest first. */
+    openSalesOrders(): SalesOrder[];
+    findSalesOrder(number: number): SalesOrder;
+    /** What open sales orders reserve of an item, by warehouse. */
+    reservedStock(itemId: number): StockOnHand;
+    /** On hand less reserved, by warehouse; below zero where more is promised than held. */
+    availableStock(itemId: number): StockOnHand;
     /** Takes goods in against an open purchase order; the receipt's number. */
     saveGoodsReceipt(receipt: GoodsReceiptInput): number;
     /** Goods receipts, newest first. */

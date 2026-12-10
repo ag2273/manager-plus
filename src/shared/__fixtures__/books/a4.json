@@ -76,6 +76,42 @@
       }
     ]
   },
+  "salesOrder": {
+    "id": 1,
+    "number": 1,
+    "date": "2026-11-21",
+    "customerId": 1,
+    "customerName": "شركة الأمل للتجارة",
+    "warehouseId": 1,
+    "warehouseName": "المخزن الرئيسي",
+    "reference": "PO-22",
+    "notes": "يُسلَّم على دفعتين",
+    "status": "open",
+    "preparedBy": "أيمن",
+    "quotationNumber": null,
+    "gross": 240000,
+    "discount": 0,
+    "net": 240000,
+    "vat": 33600,
+    "total": 273600,
+    "lines": [
+      {
+        "lineId": 1,
+        "itemId": 1,
+        "unit": "base",
+        "quantity": 2000,
+        "unitPrice": 120000,
+        "gross": 240000,
+        "discount": 0,
+        "net": 240000,
+        "vatRate": 1400,
+        "vat": 33600,
+        "nameAr": "راوتر واي فاي 6",
+        "nameEn": "Wi-Fi 6 router",
+        "unitName": "قطعة"
+      }
+    ]
+  },
   "settings": {
     "name": "شركة النور للكمبيوتر",
     "address": "الدقي، الجيزة",
@@ -192,6 +228,7 @@
     "preparedBy": "أيمن",
     "status": "open",
     "invoiceNumber": null,
+    "orderNumber": null,
     "gross": 360000,
     "discount": 0,
     "net": 360000,

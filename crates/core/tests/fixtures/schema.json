@@ -85,6 +85,24 @@
  },
  {
   "type": "index",
+  "name": "quotations_sales_order",
+  "tbl_name": "quotations",
+  "sql": "CREATE UNIQUE INDEX quotations_sales_order ON quotations (sales_order_id)"
+ },
+ {
+  "type": "index",
+  "name": "sales_order_lines_item",
+  "tbl_name": "sales_order_lines",
+  "sql": "CREATE INDEX sales_order_lines_item ON sales_order_lines (item_id)"
+ },
+ {
+  "type": "index",
+  "name": "sales_order_lines_order",
+  "tbl_name": "sales_order_lines",
+  "sql": "CREATE INDEX sales_order_lines_order ON sales_order_lines (order_id)"
+ },
+ {
+  "type": "index",
   "name": "sales_receipt_payments_by_receipt",
   "tbl_name": "sales_receipt_payments",
   "sql": "CREATE INDEX sales_receipt_payments_by_receipt ON sales_receipt_payments (receipt_id)"
@@ -273,6 +291,12 @@
   "type": "index",
   "name": "sqlite_autoindex_sales_invoices_1",
   "tbl_name": "sales_invoices",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_sales_orders_1",
+  "tbl_name": "sales_orders",
   "sql": null
  },
  {
@@ -573,7 +597,7 @@
   "type": "table",
   "name": "quotations",
   "tbl_name": "quotations",
-  "sql": "CREATE TABLE quotations (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          valid_until TEXT NOT NULL,\n          customer_id INTEGER NOT NULL REFERENCES customers (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          user_id INTEGER NOT NULL REFERENCES users (id),\n          invoice_id INTEGER UNIQUE REFERENCES sales_invoices (id)\n        ) STRICT"
+  "sql": "CREATE TABLE quotations (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          valid_until TEXT NOT NULL,\n          customer_id INTEGER NOT NULL REFERENCES customers (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          user_id INTEGER NOT NULL REFERENCES users (id),\n          invoice_id INTEGER UNIQUE REFERENCES sales_invoices (id)\n        , sales_order_id INTEGER REFERENCES sales_orders (id)) STRICT"
  },
  {
   "type": "table",
@@ -592,6 +616,18 @@
   "name": "sales_invoices",
   "tbl_name": "sales_invoices",
   "sql": "CREATE TABLE sales_invoices (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          customer_id INTEGER NOT NULL REFERENCES customers (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          entry_id INTEGER NOT NULL REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id),\n          eta_uuid TEXT NOT NULL DEFAULT '',\n          eta_status TEXT NOT NULL DEFAULT ''\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_order_lines",
+  "tbl_name": "sales_order_lines",
+  "sql": "CREATE TABLE sales_order_lines (\n          id INTEGER PRIMARY KEY,\n          order_id INTEGER NOT NULL REFERENCES sales_orders (id),\n          item_id INTEGER NOT NULL REFERENCES items (id),\n          unit TEXT NOT NULL CHECK (unit IN ('base', 'pack')),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          unit_price INTEGER NOT NULL CHECK (unit_price >= 0),\n          discount INTEGER NOT NULL CHECK (discount >= 0)\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_orders",
+  "tbl_name": "sales_orders",
+  "sql": "CREATE TABLE sales_orders (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          customer_id INTEGER NOT NULL REFERENCES customers (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          reference TEXT NOT NULL,\n          notes TEXT NOT NULL,\n          status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'cancelled')),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
  },
  {
   "type": "table",

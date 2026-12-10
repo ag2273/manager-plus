@@ -30,6 +30,7 @@ pub mod quotations;
 pub mod reports;
 pub mod returns;
 pub mod sales;
+pub mod sales_orders;
 pub mod serials;
 pub mod settlements;
 pub mod setup;

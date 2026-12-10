@@ -55,6 +55,8 @@ pub struct Quotation {
     pub status: &'static str,
     /** The sales invoice it became, once converted. */
     pub invoice_number: Option<i64>,
+    /** The sales order it became, once converted (#121). */
+    pub order_number: Option<i64>,
     pub gross: Piastres,
     pub discount: Piastres,
     pub net: Piastres,
@@ -171,7 +173,7 @@ pub fn convert_quotation(
 ) -> Result<()> {
     let row: Option<(i64, Option<i64>)> = conn
         .query_row(
-            "SELECT customer_id, invoice_id FROM quotations WHERE id = ?",
+            "SELECT customer_id, COALESCE(invoice_id, sales_order_id) FROM quotations WHERE id = ?",
             [quotation_id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
@@ -202,7 +204,8 @@ pub fn convert_quotation(
 }
 
 const SELECT: &str = "
-  SELECT q.id, q.number, q.date, q.valid_until, q.customer_id, c.name, q.reference, q.notes, u.name, s.number
+  SELECT q.id, q.number, q.date, q.valid_until, q.customer_id, c.name, q.reference, q.notes, u.name, s.number,
+         (SELECT o.number FROM sales_orders o WHERE o.id = q.sales_order_id)
     FROM quotations q JOIN customers c ON c.id = q.customer_id JOIN users u ON u.id = q.user_id
     LEFT JOIN sales_invoices s ON s.id = q.invoice_id";
 
@@ -218,6 +221,7 @@ fn quotation_row(r: &rusqlite::Row) -> rusqlite::Result<Quotation> {
         notes: r.get(7)?,
         prepared_by: r.get(8)?,
         invoice_number: r.get(9)?,
+        order_number: r.get(10)?,
         status: "open",
         gross: 0,
         discount: 0,
@@ -254,7 +258,7 @@ fn with_lines(conn: &Connection, mut q: Quotation, today: &str) -> Result<Quotat
         .collect::<rusqlite::Result<_>>()?;
     let inputs: Vec<InvoiceLineInput> = stored.iter().map(|s| s.0.clone()).collect();
     let priced = price_invoice(conn, &q.date, &inputs)?;
-    q.status = if q.invoice_number.is_some() {
+    q.status = if q.invoice_number.is_some() || q.order_number.is_some() {
         "converted"
     } else if q.valid_until.as_str() < today {
         "expired"

@@ -1016,6 +1016,72 @@ impl Business {
         })
     }
 
+    /** Saves a sales order; it posts nothing and reserves its quantities. */
+    pub fn save_sales_order(
+        &self,
+        order: &crate::sales_orders::SalesOrderInput,
+    ) -> Result<crate::sales_orders::SavedSalesOrder> {
+        let user_id = self.allow("saveSalesOrder")?.id;
+        self.write(
+            "saveSalesOrder",
+            without_password(to_json(order)),
+            None,
+            |c| crate::sales_orders::save_sales_order(c, order, user_id),
+        )
+    }
+
+    /** Replaces an open sales order's details and lines, keeping its number. */
+    pub fn update_sales_order(
+        &self,
+        number: i64,
+        order: &crate::sales_orders::SalesOrderInput,
+    ) -> Result<crate::sales_orders::SavedSalesOrder> {
+        let user_id = self.allow("updateSalesOrder")?.id;
+        self.write(
+            "updateSalesOrder",
+            without_password(to_json(order)),
+            Some(number),
+            |c| crate::sales_orders::update_sales_order(c, number, order, user_id),
+        )
+    }
+
+    /** Cancels an open sales order, releasing its reservation. */
+    pub fn cancel_sales_order(&self, number: i64) -> Result<()> {
+        self.write("cancelSalesOrder", Value::Null, Some(number), |c| {
+            crate::sales_orders::cancel_sales_order(c, number)
+        })
+    }
+
+    /** Sales orders, newest first, cancelled ones too. */
+    pub fn sales_orders(&self) -> Result<Vec<crate::sales_orders::SalesOrder>> {
+        self.read("salesOrders", crate::sales_orders::list_sales_orders)
+    }
+
+    /** Open sales orders, oldest first. */
+    pub fn open_sales_orders(&self) -> Result<Vec<crate::sales_orders::SalesOrder>> {
+        self.read("openSalesOrders", crate::sales_orders::open_sales_orders)
+    }
+
+    pub fn find_sales_order(&self, number: i64) -> Result<crate::sales_orders::SalesOrder> {
+        self.read("findSalesOrder", |c| {
+            crate::sales_orders::find_sales_order(c, number)
+        })
+    }
+
+    /** What open sales orders reserve of an item, by warehouse. */
+    pub fn reserved_stock(&self, item_id: i64) -> Result<StockOnHand> {
+        self.read("reservedStock", |c| {
+            crate::sales_orders::reserved_stock(c, item_id)
+        })
+    }
+
+    /** On hand less reserved, by warehouse. */
+    pub fn available_stock(&self, item_id: i64) -> Result<StockOnHand> {
+        self.read("availableStock", |c| {
+            crate::sales_orders::available_stock(c, item_id)
+        })
+    }
+
     /** Takes goods in against an open purchase order; the receipt's number. */
     pub fn save_goods_receipt(
         &self,

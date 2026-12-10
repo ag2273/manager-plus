@@ -450,6 +450,7 @@ export function MovementsView({ warehouses }: { warehouses: Warehouse[] }) {
   const [warehouseId, setWarehouseId] = useState<number | "">("");
   const [rows, setRows] = useState<ItemMovement[]>([]);
   const [incoming, setIncoming] = useState(0);
+  const [reserved, setReserved] = useState<{ reserved: number; available: number }>({ reserved: 0, available: 0 });
 
   useEffect(() => {
     if (itemId === "") return;
@@ -457,6 +458,11 @@ export function MovementsView({ warehouses }: { warehouses: Warehouse[] }) {
     void business.incomingStock(itemId).then((r) => {
       if (!r.ok) return;
       setIncoming(warehouseId === "" ? r.value.total : (r.value.byWarehouse.find((w) => w.warehouseId === warehouseId)?.quantity ?? 0));
+    });
+    void Promise.all([business.reservedStock(itemId), business.availableStock(itemId)]).then(([r, a]) => {
+      if (!r.ok || !a.ok) return;
+      const pick = (s: typeof r.value) => (warehouseId === "" ? s.total : (s.byWarehouse.find((w) => w.warehouseId === warehouseId)?.quantity ?? 0));
+      setReserved({ reserved: pick(r.value), available: pick(a.value) });
     });
   }, [itemId, warehouseId]);
 
@@ -474,6 +480,11 @@ export function MovementsView({ warehouses }: { warehouses: Warehouse[] }) {
           {incoming > 0 && (
             <p className="muted" role="note">
               {ar.purchaseOrders.incomingNote(formatQuantity(incoming))}
+            </p>
+          )}
+          {reserved.reserved > 0 && (
+            <p className="muted" role="note">
+              {ar.salesOrders.reservedNote(formatQuantity(reserved.reserved), formatQuantity(reserved.available))}
             </p>
           )}
           {rows.length === 0 ? (
