@@ -311,6 +311,7 @@ function InvoiceForm({
   return (
     <form className="card" onSubmit={submit} aria-label={quotation ? ar.quotations.new : order ? (editing ? ar.salesOrders.editTitle(editing.number) : ar.salesOrders.new) : ar.invoices.tabs.invoice}>
       {order && <p className="muted small">{editing ? ar.salesOrders.editTitle(editing.number) : ar.salesOrders.hint}</p>}
+      {order && editing?.status === "partly_delivered" && <p className="muted small">{ar.salesOrders.editDelivered}</p>}
       {quotationId !== null && from && <p className="muted small">{order ? ar.salesOrders.fromQuotation(from.number) : ar.quotations.fromQuotation(from.number)}</p>}
       {orderPending && (
         <CreditApprovalPrompt
@@ -838,7 +839,7 @@ function OrderList({ onEdit }: { onEdit: (o: SalesOrder) => void }) {
                 </td>
                 <td className="num">{formatMoney(o.total)}</td>
                 <td>
-                  <span className={`chip${o.status === "open" ? "" : " chip-warn"}`}>{ar.salesOrders.statuses[o.status]}</span>
+                  <span className={`chip${o.status === "cancelled" || o.status === "closed" ? " chip-warn" : ""}`}>{ar.salesOrders.statuses[o.status]}</span>
                 </td>
                 <td>
                   <div className="actions">
@@ -848,13 +849,13 @@ function OrderList({ onEdit }: { onEdit: (o: SalesOrder) => void }) {
                     <button type="button" className="btn btn-small" onClick={() => void send({ kind: "salesOrder", number: o.number, output: "pdf" })}>
                       {ar.parties.pdf}
                     </button>
-                    {o.status === "open" && (
+                    {(o.status === "open" || o.status === "partly_delivered") && (
                       <>
                         <button type="button" className="btn btn-small" onClick={() => onEdit(o)}>
                           {ar.salesOrders.edit}
                         </button>
                         <button type="button" className="btn btn-small btn-danger" onClick={() => void cancel(o)}>
-                          {ar.salesOrders.cancel}
+                          {o.status === "open" ? ar.salesOrders.cancel : ar.salesOrders.close}
                         </button>
                       </>
                     )}

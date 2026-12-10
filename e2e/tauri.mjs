@@ -201,6 +201,19 @@ try {
   });
   check(promised === true, `a sales order reserves stock through the Rust core${promised === true ? "" : `: ${promised}`}`);
 
+  // Delivering that order takes the goods out of stock and releases the reservation (#122).
+  const delivered = await run(session, async () => {
+    const item = (await window.api.call("items", [{ search: "راوتر" }])).value[0].id;
+    const order = (await window.api.call("openSalesOrders", [])).value.find((o) => o.reference === "SO-1");
+    const before = (await window.api.call("stockOnHand", [item])).value.total;
+    const saved = await window.api.call("saveDelivery", [{ date: "2026-02-09", orderNumber: order.number, lines: [{ lineId: order.lines[0].lineId, quantity: 1000 }] }]);
+    const after = (await window.api.call("stockOnHand", [item])).value.total;
+    const reserved = (await window.api.call("reservedStock", [item])).value.total;
+    const status = (await window.api.call("findSalesOrder", [order.number])).value.status;
+    return saved.ok && after === before - 1000 && reserved === 0 && status === "delivered" ? true : JSON.stringify({ saved, before, after, reserved, status });
+  });
+  check(delivered === true, `a delivery note takes the ordered goods out of stock through the Rust core${delivered === true ? "" : `: ${delivered}`}`);
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;

@@ -149,6 +149,11 @@ export const BUSINESS_METHODS = [
   "salesOrders",
   "openSalesOrders",
   "findSalesOrder",
+  "saveDelivery",
+  "deliveries",
+  "findDelivery",
+  "backorders",
+  "deliveredNotInvoiced",
   "reservedStock",
   "availableStock",
   "saveGoodsReceipt",
@@ -244,6 +249,7 @@ export type A4Request = (
   | { kind: "deliveryNote"; number: number }
   | { kind: "purchaseOrder"; number: number }
   | { kind: "salesOrder"; number: number }
+  | { kind: "delivery"; number: number; prices: boolean }
   | { kind: "goodsReceipt"; number: number }
   | { kind: "statement"; party: "customer" | "supplier"; id: number; from: string; to: string }
   | { kind: "report"; table: ReportTable }

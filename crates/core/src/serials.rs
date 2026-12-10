@@ -375,7 +375,7 @@ pub fn serials_in_stock(conn: &Connection, item_id: i64) -> Result<Vec<StockSeri
         .collect::<rusqlite::Result<_>>()?)
 }
 
-const SALE_SOURCES: [&str; 2] = ["sale", "sales_invoice"];
+const SALE_SOURCES: [&str; 3] = ["sale", "sales_invoice", "delivery"];
 
 /** Every unit with this serial (normally one item), with where it came from, where it went, and its warranty on `today`. */
 pub fn find_serial(conn: &Connection, serial: &str, today: &str) -> Result<Vec<SerialHistory>> {
@@ -412,7 +412,7 @@ pub fn find_serial(conn: &Connection, serial: &str, today: &str) -> Result<Vec<S
             .optional()?;
         let last_out: Option<(String, i64, String)> = conn
             .query_row(
-                "SELECT source, source_id, date FROM serial_movements WHERE serial_id = ? AND quantity = -1 AND source IN ('sale', 'sales_invoice') ORDER BY id DESC LIMIT 1",
+                "SELECT source, source_id, date FROM serial_movements WHERE serial_id = ? AND quantity = -1 AND source IN ('sale', 'sales_invoice', 'delivery') ORDER BY id DESC LIMIT 1",
                 [id],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
@@ -425,6 +425,8 @@ pub fn find_serial(conn: &Connection, serial: &str, today: &str) -> Result<Vec<S
             Some((source, source_id, date)) => {
                 let sql = if source == "sale" {
                     "SELECT 'إيصال ' || r.number, r.customer_id, c.name FROM sales_receipts r LEFT JOIN customers c ON c.id = r.customer_id WHERE r.id = ?"
+                } else if source == "delivery" {
+                    "SELECT 'إذن تسليم ' || d.number, o.customer_id, c.name FROM sales_deliveries d JOIN sales_orders o ON o.id = d.order_id JOIN customers c ON c.id = o.customer_id WHERE d.id = ?"
                 } else {
                     "SELECT 'فاتورة ' || s.number, s.customer_id, c.name FROM sales_invoices s JOIN customers c ON c.id = s.customer_id WHERE s.id = ?"
                 };

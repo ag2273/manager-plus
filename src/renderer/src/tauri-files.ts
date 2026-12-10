@@ -1,5 +1,5 @@
 import type { A4Request, Preferences, Result } from "../../shared/api";
-import { a4Html, creditNoteA4, deliveryNoteA4, invoiceA4, goodsReceiptA4, purchaseOrderA4, quotationA4, salesOrderA4, statementA4, type A4Document } from "../../shared/a4";
+import { a4Html, creditNoteA4, deliveryA4, deliveryNoteA4, invoiceA4, goodsReceiptA4, purchaseOrderA4, quotationA4, salesOrderA4, statementA4, type A4Document } from "../../shared/a4";
 import type { PurchaseOrder } from "../../shared/books/purchase-orders";
 import type { GoodsReceipt } from "../../shared/books/goods-receipts";
 import type { BusinessSettings } from "../../shared/books/business";
@@ -8,6 +8,7 @@ import type { CreditNote, SalesInvoice } from "../../shared/books/invoices";
 import type { Supplier } from "../../shared/books/purchases";
 import type { Quotation } from "../../shared/books/quotations";
 import type { SalesOrder } from "../../shared/books/sales-orders";
+import type { Delivery } from "../../shared/books/deliveries";
 import type { Statement } from "../../shared/books/settlements";
 import { setDigitStyle } from "../../shared/digits";
 import { importTemplate } from "../../shared/import-template";
@@ -97,6 +98,14 @@ async function pageFor(request: A4Request, lang: Lang): Promise<{ doc: A4Documen
     case "salesOrder": {
       const order = await need<SalesOrder>("findSalesOrder", request.number);
       return named(salesOrderA4(order, settings, await customer(order.customerId), lang), order.number);
+    }
+    case "delivery": {
+      const delivery = await need<Delivery>("findDelivery", request.number);
+      // A storekeeper may not read the customer list: the note then carries the name alone.
+      const who = await customer(delivery.customerId).catch(
+        () => ({ name: delivery.customerName, address: "", taxRegistrationNumber: "" }) as Customer,
+      );
+      return named(deliveryA4(delivery, settings, who, request.prices, lang), delivery.number);
     }
     case "purchaseOrder": {
       const order = await need<PurchaseOrder>("findPurchaseOrder", request.number);

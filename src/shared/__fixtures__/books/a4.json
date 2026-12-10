@@ -86,7 +86,7 @@
     "warehouseName": "المخزن الرئيسي",
     "reference": "PO-22",
     "notes": "يُسلَّم على دفعتين",
-    "status": "open",
+    "status": "partly_delivered",
     "preparedBy": "أيمن",
     "quotationNumber": null,
     "gross": 240000,
@@ -108,7 +108,40 @@
         "vat": 33600,
         "nameAr": "راوتر واي فاي 6",
         "nameEn": "Wi-Fi 6 router",
-        "unitName": "قطعة"
+        "unitName": "قطعة",
+        "delivered": 1000
+      }
+    ]
+  },
+  "delivery": {
+    "id": 1,
+    "number": 1,
+    "date": "2026-11-26",
+    "orderNumber": 1,
+    "customerId": 1,
+    "customerName": "شركة الأمل للتجارة",
+    "warehouseId": 1,
+    "warehouseName": "المخزن الرئيسي",
+    "reference": "PO-22",
+    "notes": "الدفعة الأولى",
+    "deliveredBy": "أيمن",
+    "net": 120000,
+    "cost": 135000,
+    "lines": [
+      {
+        "lineId": 1,
+        "orderLineId": 1,
+        "itemId": 1,
+        "nameAr": "راوتر واي فاي 6",
+        "nameEn": "Wi-Fi 6 router",
+        "unit": "base",
+        "unitName": "قطعة",
+        "quantity": 1000,
+        "unitPrice": 120000,
+        "net": 120000,
+        "cost": 135000,
+        "serials": [],
+        "warrantyEnds": null
       }
     ]
   },

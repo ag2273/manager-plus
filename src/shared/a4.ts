@@ -5,6 +5,7 @@ import type { Quotation } from "./books/quotations";
 import type { SalesOrder } from "./books/sales-orders";
 import type { PurchaseOrder } from "./books/purchase-orders";
 import type { GoodsReceipt } from "./books/goods-receipts";
+import type { Delivery } from "./books/deliveries";
 import type { Supplier } from "./books/purchases";
 import type { Statement } from "./books/settlements";
 import { formatMoney } from "./money";
@@ -59,6 +60,7 @@ const TEXT = {
     salesOrder: "أمر بيع",
     goodsReceipt: "إذن استلام",
     receiptNumber: "رقم الإذن",
+    deliveryNumber: "رقم إذن التسليم",
     supplierDeliveryNote: "رقم إذن المورد",
     warehouse: "المخزن",
     storekeeperSigns: "استُلمت البضاعة الموضحة أعلاه بالمخزن.\nأمين المخزن: ....................   التوقيع: ...........",
@@ -108,6 +110,7 @@ const TEXT = {
     salesOrder: "Sales order",
     goodsReceipt: "Goods receipt",
     receiptNumber: "Receipt no.",
+    deliveryNumber: "Delivery no.",
     supplierDeliveryNote: "Supplier delivery note",
     warehouse: "Warehouse",
     storekeeperSigns: "The goods above were received into the warehouse.\nStorekeeper: ....................   Signature: ...........",
@@ -372,6 +375,35 @@ export function deliveryNoteA4(invoice: SalesInvoice, settings: BusinessSettings
     totals: [],
     words: "",
     notes: [invoice.notes, t.received].filter(Boolean).join("\n\n"),
+  };
+}
+
+/** Goods delivered against a sales order, with the order's prices before VAT or without prices (#122). */
+export function deliveryA4(d: Delivery, settings: BusinessSettings, customer: Customer, withPrices: boolean, lang: DocLang = "ar"): A4Document {
+  const t = TEXT[lang];
+  const meta = [
+    { label: t.deliveryNumber, value: String(d.number) },
+    { label: t.date, value: d.date },
+    { label: t.orderNumber, value: String(d.orderNumber) },
+    { label: t.warehouse, value: d.warehouseName },
+  ];
+  if (d.reference) meta.push({ label: t.customerReference, value: d.reference });
+  const name = (l: Delivery["lines"][number]) => lineName(l, lang) + serialNote(l, lang);
+  return {
+    lang,
+    shop: shopOf(settings),
+    title: t.deliveryNote,
+    meta,
+    party: buyer(customer, t.receiver),
+    columns: lineColumns(lang, withPrices ? [0, 1, 2, 3, 4, 6] : [0, 1, 2, 3]),
+    rows: d.lines.map((l, i) =>
+      withPrices
+        ? [String(i + 1), name(l), l.unitName, formatQuantity(l.quantity), formatMoney(l.unitPrice), formatMoney(l.net)]
+        : [String(i + 1), name(l), l.unitName, formatQuantity(l.quantity)],
+    ),
+    totals: withPrices ? [{ label: t.netBeforeVat, value: formatMoney(d.net), strong: true }] : [],
+    words: "",
+    notes: [d.notes, t.received].filter(Boolean).join("\n\n"),
   };
 }
 

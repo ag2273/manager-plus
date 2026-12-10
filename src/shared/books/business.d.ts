@@ -29,6 +29,7 @@ import type { AuditEntry, NewUser, User, UserChanges } from "./users";
 import type { SetupStatus } from "./setup";
 import type { PurchaseOrder, PurchaseOrderInput } from "./purchase-orders";
 import type { SalesOrder, SalesOrderInput, SavedSalesOrder } from "./sales-orders";
+import type { BackorderRow, DeliveredNotInvoiced, Delivery, DeliveryInput, SavedDelivery } from "./deliveries";
 export type BusinessSettings = {
     name: string;
     address: string;
@@ -222,6 +223,15 @@ export declare class Business {
     /** Open sales orders, oldest first. */
     openSalesOrders(): SalesOrder[];
     findSalesOrder(number: number): SalesOrder;
+    /** Delivers goods against an open sales order: stock leaves at weighted average cost. */
+    saveDelivery(delivery: DeliveryInput): SavedDelivery;
+    /** Delivery notes, newest first. */
+    deliveries(): Delivery[];
+    findDelivery(number: number): Delivery;
+    /** What open sales orders still owe their customers, line by line, oldest order first. */
+    backorders(): BackorderRow[];
+    /** Deliveries no invoice has billed yet, at the orders' prices. */
+    deliveredNotInvoiced(): DeliveredNotInvoiced;
     /** What open sales orders reserve of an item, by warehouse. */
     reservedStock(itemId: number): StockOnHand;
     /** On hand less reserved, by warehouse; below zero where more is promised than held. */

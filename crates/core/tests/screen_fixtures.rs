@@ -157,6 +157,13 @@ fn a4_documents() {
         json!([{ "date": "2026-11-25", "orderNumber": 1, "reference": "DN-401", "notes": "",
                  "lines": [{ "lineId": order_line, "quantity": 3_000 }] }]),
     );
+    let sales_line = call(&business, "findSalesOrder", json!([1]))["lines"][0]["lineId"].clone();
+    call(
+        &business,
+        "saveDelivery",
+        json!([{ "date": "2026-11-26", "orderNumber": 1, "notes": "الدفعة الأولى",
+                 "lines": [{ "lineId": sales_line, "quantity": 1_000 }] }]),
+    );
     keep(
         "a4",
         json!({
@@ -164,6 +171,7 @@ fn a4_documents() {
             "supplier": call(&business, "suppliers", json!([]))[0].clone(),
             "purchaseOrder": call(&business, "findPurchaseOrder", json!([1])),
             "salesOrder": call(&business, "findSalesOrder", json!([1])),
+            "delivery": call(&business, "findDelivery", json!([1])),
             "settings": call(&business, "settings", json!([])),
             "customer": customer_row,
             "invoice": invoice,

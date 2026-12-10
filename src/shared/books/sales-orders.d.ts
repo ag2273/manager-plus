@@ -1,6 +1,7 @@
 import type { IsoDate, Piastres } from "./ledger";
 import type { InvoiceLine, InvoiceLineInput } from "./invoices";
 import type { Credentials } from "./users";
+import type { Quantity } from "./items";
 export type SalesOrderInput = {
     date: IsoDate;
     customerId: number;
@@ -27,8 +28,11 @@ export type SalesOrderLine = InvoiceLine & {
     nameAr: string;
     nameEn: string;
     unitName: string;
+    /** Delivered so far, in thousandths of the line's unit. */
+    delivered: Quantity;
 };
-export type SalesOrderStatus = "open" | "cancelled";
+/** Once cancelled, "closed" if part was delivered (the rest was cancelled). */
+export type SalesOrderStatus = "open" | "partly_delivered" | "delivered" | "cancelled" | "closed";
 export type SalesOrder = {
     id: number;
     number: number;

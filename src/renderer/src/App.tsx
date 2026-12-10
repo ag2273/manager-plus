@@ -277,7 +277,7 @@ export function App() {
         )}
         {screen === "customers" && <Customers keepsBooks={user.role === "manager" || user.role === "accountant"} />}
         {screen === "salesInvoices" && <SalesInvoices />}
-        {screen === "warehouses" && <Warehouses canChange={user.role === "manager" || user.role === "storekeeper"} />}
+        {screen === "warehouses" && <Warehouses canChange={user.role === "manager" || user.role === "storekeeper"} canSeeValues={user.role === "manager" || user.role === "accountant"} />}
         {screen === "money" && <Money />}
         {screen === "accounts" && <Accounts />}
         {screen === "reports" && <Reports vatRegistered={open.vatRegistered} />}
