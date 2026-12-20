@@ -451,6 +451,18 @@ try {
   );
   check(files.pdf.ok === false && files.pdf.code === "pdf_failed", "an A4 PDF, made by WebView2 on Windows, explains itself elsewhere");
 
+  // Invoicing the delivery from earlier bills it at the order's price and leaves the stock alone (#123).
+  const fromDelivery = await run(session, async () => {
+    const item = (await window.api.call("items", [{ search: "راوتر" }])).value[0].id;
+    const pending = (await window.api.call("deliveredNotInvoiced", [])).value.rows;
+    const before = (await window.api.call("stockOnHand", [item])).value.total;
+    const posted = await window.api.call("invoiceDeliveries", [{ date: "2026-02-10", deliveryNumbers: [pending[pending.length - 1].deliveryNumber] }]);
+    const after = (await window.api.call("stockOnHand", [item])).value.total;
+    const left = (await window.api.call("deliveredNotInvoiced", [])).value.rows.length;
+    return posted.ok && after === before && left === pending.length - 1 ? true : JSON.stringify({ posted, before, after, left });
+  });
+  check(fromDelivery === true, `a sales invoice from a delivery note bills it without moving stock through the Rust core${fromDelivery === true ? "" : `: ${fromDelivery}`}`);
+
   const rss = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${await appPid()}/status`, "utf8"))?.[1] ?? 0);
   if (rss) console.log(`  app RAM (resident): ${Math.round(rss / 1024)} MB`);
 } finally {

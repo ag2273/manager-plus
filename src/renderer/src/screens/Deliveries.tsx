@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { BackorderRow, DeliveredNotInvoiced, Delivery, DeliveryLineInput } from "../../../shared/books/deliveries";
+import type { PricedInvoice } from "../../../shared/books/invoices";
 import type { SalesOrder } from "../../../shared/books/sales-orders";
 import type { Warehouse } from "../../../shared/books/stock";
 import { formatMoney } from "../../../shared/money";
@@ -218,29 +219,72 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
   const [backorders, setBackorders] = useState<BackorderRow[]>([]);
   const [pending, setPending] = useState<DeliveredNotInvoiced | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [picked, setPicked] = useState<number[]>([]);
+  const [invoicing, setInvoicing] = useState(false);
+  const [posted, setPosted] = useState<number | null>(null);
   const { send, message } = useA4();
 
-  useEffect(() => {
-    void business.deliveries().then((r) => r.ok && setDeliveries(r.value));
-    void business.backorders().then((r) => r.ok && setBackorders(r.value));
-    if (canSeeValues) void business.deliveredNotInvoiced().then((r) => r.ok && setPending(r.value));
+  const reload = useCallback(async () => {
+    const d = await business.deliveries();
+    if (d.ok) setDeliveries(d.value);
+    const b = await business.backorders();
+    if (b.ok) setBackorders(b.value);
+    if (canSeeValues) {
+      const p = await business.deliveredNotInvoiced();
+      if (p.ok) setPending(p.value);
+    }
   }, [canSeeValues]);
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const togglePick = (n: number) => setPicked(picked.includes(n) ? picked.filter((x) => x !== n) : [...picked, n]);
+  const chosen = deliveries.filter((d) => picked.includes(d.number)).sort((a, b) => a.number - b.number);
 
   const columns = canSeeValues ? 8 : 7;
   return (
     <>
+      {posted !== null && (
+        <div role="status" className="ok">
+          {ar.deliveries.invoicePosted(posted)}
+        </div>
+      )}
+      {invoicing && chosen.length > 0 && (
+        <DeliveryInvoiceForm
+          deliveries={chosen}
+          onPosted={async (number) => {
+            setInvoicing(false);
+            setPicked([]);
+            setPosted(number);
+            await reload();
+          }}
+        />
+      )}
       {pending && (
         <section className="table-card" aria-label={ar.deliveries.notInvoiced}>
           <h2>
             {ar.deliveries.notInvoiced}: {formatMoney(pending.total)}
           </h2>
           <p className="muted small">{ar.deliveries.notInvoicedHint}</p>
+          {picked.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setPosted(null);
+                setInvoicing(true);
+              }}
+            >
+              {ar.deliveries.invoice(picked.length)}
+            </button>
+          )}
           {pending.rows.length === 0 ? (
             <p className="muted empty">{ar.deliveries.notInvoicedNone}</p>
           ) : (
             <table>
               <thead>
                 <tr>
+                  <th className="col-check" />
                   <th className="col-type">{ar.deliveries.number}</th>
                   <th className="col-type">{ar.deliveries.date}</th>
                   <th className="col-type">{ar.deliveries.order}</th>
@@ -251,6 +295,9 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
               <tbody>
                 {pending.rows.map((r) => (
                   <tr key={r.deliveryNumber}>
+                    <td>
+                      <input type="checkbox" aria-label={ar.deliveries.pick(r.deliveryNumber)} checked={picked.includes(r.deliveryNumber)} onChange={() => togglePick(r.deliveryNumber)} />
+                    </td>
                     <td>{r.deliveryNumber}</td>
                     <td className="muted">{r.date}</td>
                     <td>{r.orderNumber}</td>
@@ -294,7 +341,10 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
                   <td>{d.customerName}</td>
                   <td>{d.warehouseName}</td>
                   {canSeeValues && <td className="num">{formatMoney(d.net)}</td>}
-                  <td className="muted">{d.deliveredBy}</td>
+                  <td className="muted">
+                    {d.deliveredBy}
+                    {d.invoiceNumber !== null && <span className="chip"> {ar.deliveries.invoiced(d.invoiceNumber)}</span>}
+                  </td>
                   <td>
                     <div className="actions">
                       <button type="button" className="btn btn-small" aria-expanded={open === d.id} onClick={() => setOpen(open === d.id ? null : d.id)}>
@@ -383,5 +433,98 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
         )}
       </section>
     </>
+  );
+}
+
+/**
+ * The tax invoice for picked deliveries (#123), at the orders' prices; nothing to type but the
+ * date and the customer's reference. Net, VAT and totals come from the core.
+ */
+function DeliveryInvoiceForm({ deliveries, onPosted }: { deliveries: Delivery[]; onPosted: (invoiceNumber: number) => void | Promise<void> }) {
+  const numbers = deliveries.map((d) => d.number);
+  const lines = deliveries.flatMap((d) => d.lines);
+  const [date, setDate] = useState(today());
+  const [reference, setReference] = useState(() => [...new Set(deliveries.map((d) => d.reference.trim()).filter((r) => r !== ""))].join("، "));
+  const [priced, setPriced] = useState<PricedInvoice | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let stale = false;
+    void business.priceDeliveryInvoice(date, numbers).then((r) => {
+      if (stale) return;
+      setPriced(r.ok ? r.value : null);
+      setError(r.ok ? null : errorText(r));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [date, numbers.join(",")]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const result = await business.invoiceDeliveries({ date, deliveryNumbers: numbers, reference });
+    if (!result.ok) {
+      setError(errorText(result));
+      return;
+    }
+    await onPosted(result.value.number);
+  }
+
+  return (
+    <form className="card" onSubmit={submit} aria-label={ar.deliveries.invoiceTitle}>
+      <h2>
+        {ar.deliveries.invoiceTitle}: {deliveries[0]!.customerName}
+      </h2>
+      <p className="muted small">
+        {ar.deliveries.fromDeliveries(numbers.join("، "))} · {ar.deliveries.invoiceHint}
+      </p>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <div className="form-row">
+        <label className="field narrow">
+          {ar.deliveries.date}
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label className="field">
+          {ar.deliveries.reference}
+          <input dir="auto" value={reference} onChange={(e) => setReference(e.target.value)} />
+        </label>
+      </div>
+      <table className="lines">
+        <thead>
+          <tr>
+            <th>{ar.deliveries.item}</th>
+            <th className="col-type">{ar.deliveries.unit}</th>
+            <th className="col-money">{ar.deliveries.quantity}</th>
+            <th className="col-money">{ar.deliveries.price}</th>
+            <th className="col-money">{ar.deliveries.value}</th>
+            <th className="col-money">{ar.invoices.vat}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l, i) => (
+            <tr key={l.lineId}>
+              <td>{l.nameAr}</td>
+              <td className="muted">{l.unitName}</td>
+              <td className="num">{formatQuantity(l.quantity)}</td>
+              <td className="num muted">{formatMoney(l.unitPrice)}</td>
+              <td className="num">{priced?.lines[i] && formatMoney(priced.lines[i]!.net)}</td>
+              <td className="num">{priced?.lines[i] && formatMoney(priced.lines[i]!.vat)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {priced && (
+        <p className="totals">
+          {ar.deliveries.value}: {formatMoney(priced.net)} · {ar.invoices.vat}: {formatMoney(priced.vat)} · {ar.invoices.total}: {formatMoney(priced.total)}
+        </p>
+      )}
+      <button type="submit" className="btn btn-primary">
+        {ar.deliveries.postInvoice}
+      </button>
+    </form>
   );
 }

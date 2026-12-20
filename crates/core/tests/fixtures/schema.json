@@ -97,6 +97,12 @@
  },
  {
   "type": "index",
+  "name": "sales_delivery_invoices_invoice",
+  "tbl_name": "sales_delivery_invoices",
+  "sql": "CREATE INDEX sales_delivery_invoices_invoice ON sales_delivery_invoices (invoice_id)"
+ },
+ {
+  "type": "index",
   "name": "sales_delivery_lines_order_line",
   "tbl_name": "sales_delivery_lines",
   "sql": "CREATE INDEX sales_delivery_lines_order_line ON sales_delivery_lines (order_line_id)"
@@ -303,6 +309,12 @@
   "type": "index",
   "name": "sqlite_autoindex_sales_deliveries_1",
   "tbl_name": "sales_deliveries",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_sales_invoice_delivery_lines_1",
+  "tbl_name": "sales_invoice_delivery_lines",
   "sql": null
  },
  {
@@ -631,9 +643,21 @@
  },
  {
   "type": "table",
+  "name": "sales_delivery_invoices",
+  "tbl_name": "sales_delivery_invoices",
+  "sql": "CREATE TABLE sales_delivery_invoices (\n          delivery_id INTEGER PRIMARY KEY REFERENCES sales_deliveries (id),\n          invoice_id INTEGER NOT NULL REFERENCES sales_invoices (id)\n        ) STRICT"
+ },
+ {
+  "type": "table",
   "name": "sales_delivery_lines",
   "tbl_name": "sales_delivery_lines",
   "sql": "CREATE TABLE sales_delivery_lines (\n          id INTEGER PRIMARY KEY,\n          delivery_id INTEGER NOT NULL REFERENCES sales_deliveries (id),\n          order_line_id INTEGER NOT NULL REFERENCES sales_order_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          cost INTEGER NOT NULL\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_invoice_delivery_lines",
+  "tbl_name": "sales_invoice_delivery_lines",
+  "sql": "CREATE TABLE sales_invoice_delivery_lines (\n          invoice_line_id INTEGER PRIMARY KEY REFERENCES sales_invoice_lines (id),\n          delivery_line_id INTEGER NOT NULL UNIQUE REFERENCES sales_delivery_lines (id)\n        ) STRICT"
  },
  {
   "type": "table",

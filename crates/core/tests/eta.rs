@@ -206,6 +206,33 @@ fn it_is_off_by_default_posting_queues_nothing_and_the_app_works_without_it() {
 }
 
 #[test]
+fn an_invoice_from_delivery_notes_is_queued_as_an_e_invoice() {
+    let s = Sample::new();
+    s.on();
+    call(
+        &s.business,
+        "saveSalesOrder",
+        json!([{ "date": "2026-11-18", "customerId": s.company, "warehouseId": s.main, "reference": "PO-7", "notes": "",
+                 "lines": [{ "itemId": s.router, "unit": "base", "quantity": 2_000, "unitPrice": 120_000 }] }]),
+    );
+    let line = call(&s.business, "findSalesOrder", json!([1]))["lines"][0]["lineId"].clone();
+    call(
+        &s.business,
+        "saveDelivery",
+        json!([{ "date": "2026-11-19", "orderNumber": 1, "notes": "", "lines": [{ "lineId": line, "quantity": 2_000 }] }]),
+    );
+    let posted = call(
+        &s.business,
+        "invoiceDeliveries",
+        json!([{ "date": "2026-11-20", "deliveryNumbers": [1] }]),
+    );
+    let number = posted["number"].as_i64().unwrap();
+    assert_eq!(s.state("invoice", number).status, "pending");
+    let row = s.business.eta_documents().unwrap();
+    assert_eq!(row[0].total, 240_000 + 33_600);
+}
+
+#[test]
 fn turning_it_on_needs_every_setting_a_4_digit_activity_code_and_the_businesss_tax_number() {
     let s = Sample::new();
     let mut short = settings();

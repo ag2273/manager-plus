@@ -124,6 +124,10 @@ impl Business {
             "findDelivery" => json(self.find_delivery(arg(args, 0)?)?),
             "backorders" => json(self.backorders()?),
             "deliveredNotInvoiced" => json(self.delivered_not_invoiced()?),
+            "priceDeliveryInvoice" => json(
+                self.price_delivery_invoice(&arg::<String>(args, 0)?, &arg::<Vec<i64>>(args, 1)?)?,
+            ),
+            "invoiceDeliveries" => json(self.invoice_deliveries(&arg(args, 0)?)?),
             "reservedStock" => json(self.reserved_stock(arg(args, 0)?)?),
             "availableStock" => json(self.available_stock(arg(args, 0)?)?),
             "saveGoodsReceipt" => json(self.save_goods_receipt(&arg(args, 0)?)?),

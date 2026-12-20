@@ -173,6 +173,8 @@ pub struct SalesInvoice {
     /** The total of credit notes against the invoice. */
     pub credited: Piastres,
     pub credit_notes: Vec<CreditNoteRef>,
+    /** The delivery notes it billed (#123); empty for a direct invoice. */
+    pub deliveries: Vec<i64>,
     pub lines: Vec<SalesInvoiceLine>,
 }
 
@@ -484,6 +486,7 @@ fn invoice_row(r: &rusqlite::Row) -> rusqlite::Result<SalesInvoice> {
         total: 0,
         credited: 0,
         credit_notes: Vec::new(),
+        deliveries: Vec::new(),
         lines: Vec::new(),
     })
 }
@@ -493,12 +496,20 @@ fn with_lines(conn: &Connection, mut inv: SalesInvoice) -> Result<SalesInvoice> 
         .prepare_cached(
             "SELECT l.id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, l.quantity, l.unit_price,
                     l.net + l.discount, l.discount, l.net, l.vat_rate, l.vat,
-                    COALESCE((SELECT SUM(x.quantity) FROM credit_note_lines x WHERE x.invoice_line_id = l.id), 0)
+                    COALESCE((SELECT SUM(x.quantity) FROM credit_note_lines x WHERE x.invoice_line_id = l.id), 0),
+                    dl.id, d.id, d.date
                FROM sales_invoice_lines l JOIN items i ON i.id = l.item_id JOIN item_units u ON u.item_id = l.item_id AND u.kind = l.unit
+               LEFT JOIN sales_invoice_delivery_lines dx ON dx.invoice_line_id = l.id
+               LEFT JOIN sales_delivery_lines dl ON dl.id = dx.delivery_line_id
+               LEFT JOIN sales_deliveries d ON d.id = dl.delivery_id
               WHERE l.invoice_id = ? ORDER BY l.id",
         )?
         .query_map([inv.id], |x| {
-            Ok(SalesInvoiceLine {
+            let delivered: Option<(i64, i64, String)> = match x.get::<_, Option<i64>>(14)? {
+                Some(line) => Some((line, x.get(15)?, x.get(16)?)),
+                None => None,
+            };
+            Ok((delivered, SalesInvoiceLine {
                 line_id: x.get(0)?,
                 item_id: x.get(1)?,
                 name_ar: x.get(2)?,
@@ -515,16 +526,30 @@ fn with_lines(conn: &Connection, mut inv: SalesInvoice) -> Result<SalesInvoice> 
                 credited: x.get(13)?,
                 serials: Vec::new(),
                 warranty_ends: None,
-            })
+            }))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    for mut l in rows {
-        l.serials = serials_on_line(conn, "sales_invoice", inv.id, l.line_id)?;
+    for (delivered, mut l) in rows {
+        // Goods billed from a delivery note left, with their serials, on the delivery (#123).
+        let (source, source_id, line_id, from) = match &delivered {
+            Some((line, delivery, date)) => {
+                (crate::deliveries::SOURCE, *delivery, *line, date.as_str())
+            }
+            None => ("sales_invoice", inv.id, l.line_id, inv.date.as_str()),
+        };
+        l.serials = serials_on_line(conn, source, source_id, line_id)?;
         if !l.serials.is_empty() {
-            l.warranty_ends = warranty_end(conn, l.item_id, &inv.date)?;
+            l.warranty_ends = warranty_end(conn, l.item_id, from)?;
         }
         inv.lines.push(l);
     }
+    inv.deliveries = conn
+        .prepare_cached(
+            "SELECT d.number FROM sales_delivery_invoices x JOIN sales_deliveries d ON d.id = x.delivery_id
+              WHERE x.invoice_id = ? ORDER BY d.number",
+        )?
+        .query_map([inv.id], |x| x.get(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
     inv.credit_notes = conn
         .prepare_cached(
             "SELECT n.number, n.date, (SELECT SUM(x.net + x.vat) FROM credit_note_lines x WHERE x.note_id = n.id)
@@ -576,6 +601,9 @@ pub fn find_sales_invoice(conn: &Connection, number: i64) -> Result<SalesInvoice
 
 struct Back {
     line_id: i64,
+    /** Where the goods left from, and the document whose serials they were. */
+    warehouse_id: i64,
+    sold_on: (&'static str, i64),
     item_id: i64,
     quantity: Quantity,
     base: Quantity,
@@ -619,16 +647,26 @@ pub fn post_credit_note(
     let mut backs = Vec::with_capacity(input.lines.len());
     for given in &input.lines {
         let quantity = assert_quantity(given.quantity)?;
-        let line: Option<(i64, i64, i64, i64, i64, i64)> = conn
+        type Sold = (i64, i64, i64, i64, i64, i64, Option<(i64, i64)>);
+        let line: Option<Sold> = conn
             .query_row(
-                "SELECT l.item_id, l.quantity, l.net, l.vat, l.cost, COALESCE(u.size, 1000)
+                "SELECT l.item_id, l.quantity, l.net, l.vat, l.cost, COALESCE(u.size, 1000), d.id, d.warehouse_id
                    FROM sales_invoice_lines l LEFT JOIN item_units u ON u.item_id = l.item_id AND u.kind = l.unit
+                   LEFT JOIN sales_invoice_delivery_lines dx ON dx.invoice_line_id = l.id
+                   LEFT JOIN sales_delivery_lines dl ON dl.id = dx.delivery_line_id
+                   LEFT JOIN sales_deliveries d ON d.id = dl.delivery_id
                   WHERE l.id = ? AND l.invoice_id = ?",
                 params![given.line_id, invoice_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| {
+                    let delivery = match r.get::<_, Option<i64>>(6)? {
+                        Some(id) => Some((id, r.get(7)?)),
+                        None => None,
+                    };
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, delivery))
+                },
             )
             .optional()?;
-        let Some((item_id, sold, net, vat, cost, size)) = line else {
+        let Some((item_id, sold, net, vat, cost, size, delivery)) = line else {
             return refuse(
                 "return_line_invalid",
                 format!("Line {} is not on invoice {invoice_number}", given.line_id),
@@ -665,8 +703,14 @@ pub fn post_credit_note(
             None => taken.push((given.line_id, after)),
         }
         let base = mul_div_round(quantity, size, ONE_UNIT);
+        let (sold_on, from) = match delivery {
+            Some((delivery_id, from)) => ((crate::deliveries::SOURCE, delivery_id), from),
+            None => (("sales_invoice", invoice_id), warehouse_id),
+        };
         backs.push(Back {
             line_id: given.line_id,
+            warehouse_id: from,
+            sold_on,
             item_id,
             quantity,
             base,
@@ -729,10 +773,10 @@ pub fn post_credit_note(
             conn,
             b.item_id,
             &b.serials,
-            ("sales_invoice", invoice_id),
+            b.sold_on,
             &Move {
                 date: &input.date,
-                warehouse_id,
+                warehouse_id: b.warehouse_id,
                 source: "credit_note",
                 source_id: id,
                 line_id: Some(line_id),
@@ -743,7 +787,7 @@ pub fn post_credit_note(
             NewMovement {
                 date: &input.date,
                 item_id: b.item_id,
-                warehouse_id,
+                warehouse_id: b.warehouse_id,
                 quantity: b.base,
                 value: b.cost,
                 source: "credit_note",
@@ -837,7 +881,7 @@ pub struct ReceiptInvoiced {
 }
 
 /** One receipt line as an invoice line with the same VAT-exclusive amount: the price rounded up, the rest as discount. */
-fn as_invoice_line(
+pub(crate) fn as_invoice_line(
     item_id: i64,
     unit: String,
     quantity: Quantity,

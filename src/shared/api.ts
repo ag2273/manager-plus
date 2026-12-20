@@ -154,6 +154,8 @@ export const BUSINESS_METHODS = [
   "findDelivery",
   "backorders",
   "deliveredNotInvoiced",
+  "priceDeliveryInvoice",
+  "invoiceDeliveries",
   "reservedStock",
   "availableStock",
   "saveGoodsReceipt",

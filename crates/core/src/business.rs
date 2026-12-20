@@ -1103,6 +1103,26 @@ impl Business {
         )
     }
 
+    /** Net, VAT and total of an invoice for uninvoiced deliveries, without posting anything. */
+    pub fn price_delivery_invoice(&self, date: &str, numbers: &[i64]) -> Result<PricedInvoice> {
+        self.read("priceDeliveryInvoice", |c| {
+            crate::deliveries::price_delivery_invoice(c, date, numbers)
+        })
+    }
+
+    /** Bills uninvoiced deliveries of one customer at the orders' prices: revenue, VAT and receivable only. */
+    pub fn invoice_deliveries(
+        &self,
+        invoice: &crate::deliveries::DeliveryInvoiceInput,
+    ) -> Result<SalesInvoiceResult> {
+        let user_id = self.allow("invoiceDeliveries")?.id;
+        self.write("invoiceDeliveries", to_json(invoice), None, |c| {
+            let posted = crate::deliveries::invoice_deliveries(c, invoice, user_id)?;
+            crate::eta::store::queue_eta_document(c, "invoice", posted.id, chrono::Utc::now())?;
+            Ok(posted)
+        })
+    }
+
     /** What open sales orders reserve of an item, by warehouse. */
     pub fn reserved_stock(&self, item_id: i64) -> Result<StockOnHand> {
         self.read("reservedStock", |c| {
