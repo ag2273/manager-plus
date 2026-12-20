@@ -31,11 +31,15 @@ export type DeliveryLine = {
     nameEn: string;
     unit: "base" | "pack";
     unitName: string;
+    /** Delivered. */
     quantity: Quantity;
+    /** Brought back since by return notes (#124). */
+    returned: Quantity;
     /** The order's VAT-exclusive price per unit of the line. */
     unitPrice: Piastres;
-    /** At the order's price, after its discount, before VAT. */
+    /** At the order's price, after its discount, before VAT, for what the line still holds; as billed once invoiced. */
     net: Piastres;
+    /** What the goods still out cost. */
     cost: Piastres;
     serials: string[];
     /** The warranty, which starts on the delivery date. */
@@ -56,6 +60,8 @@ export type Delivery = {
     deliveredBy: string;
     /** The sales invoice that billed it (#123), once invoiced. */
     invoiceNumber: number | null;
+    /** The date it was undone on (#124), for a voided delivery. */
+    voidedOn: IsoDate | null;
     net: Piastres;
     cost: Piastres;
     lines: DeliveryLine[];
@@ -94,4 +100,39 @@ export type DeliveryInvoiceInput = {
     /** The customer's reference; the orders' references when left out. */
     reference?: string;
     notes?: string;
+};
+/** Goods coming back from the customer against an uninvoiced delivery note (#124). */
+export type DeliveryReturnInput = {
+    date: IsoDate;
+    deliveryNumber: number;
+    reason?: string;
+    /** `lineId` is the delivery note line's. */
+    lines: DeliveryLineInput[];
+};
+export type DeliveryReturnLine = {
+    deliveryLineId: number;
+    itemId: number;
+    nameAr: string;
+    nameEn: string;
+    unit: "base" | "pack";
+    unitName: string;
+    quantity: Quantity;
+    /** At the delivery's cost. */
+    cost: Piastres;
+    serials: string[];
+};
+export type DeliveryReturn = {
+    id: number;
+    number: number;
+    date: IsoDate;
+    deliveryNumber: number;
+    orderNumber: number;
+    customerId: number;
+    customerName: string;
+    warehouseId: number;
+    warehouseName: string;
+    reason: string;
+    returnedBy: string;
+    cost: Piastres;
+    lines: DeliveryReturnLine[];
 };

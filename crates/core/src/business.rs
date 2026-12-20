@@ -1103,6 +1103,26 @@ impl Business {
         )
     }
 
+    /** Takes goods back from an uninvoiced delivery at its cost; the return note's number. */
+    pub fn return_delivery(&self, note: &crate::deliveries::DeliveryReturnInput) -> Result<i64> {
+        let user_id = self.allow("returnDelivery")?.id;
+        self.write("returnDelivery", to_json(note), None, |c| {
+            crate::deliveries::return_delivery(c, note, user_id)
+        })
+    }
+
+    /** Return notes against deliveries, newest first. */
+    pub fn delivery_returns(&self) -> Result<Vec<crate::deliveries::DeliveryReturn>> {
+        self.read("deliveryReturns", crate::deliveries::list_delivery_returns)
+    }
+
+    /** Undoes a delivery with nothing invoiced or returned, by a reversing entry. */
+    pub fn void_delivery(&self, number: i64, date: &str) -> Result<()> {
+        self.write("voidDelivery", json!({ "date": date }), Some(number), |c| {
+            crate::deliveries::void_delivery(c, number, date)
+        })
+    }
+
     /** Net, VAT and total of an invoice for uninvoiced deliveries, without posting anything. */
     pub fn price_delivery_invoice(&self, date: &str, numbers: &[i64]) -> Result<PricedInvoice> {
         self.read("priceDeliveryInvoice", |c| {

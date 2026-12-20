@@ -428,7 +428,9 @@ pub fn roles_for(method: &str) -> &'static [&'static str] {
         | "saveGoodsReceipt"
         | "returnGoodsReceipt"
         | "voidGoodsReceipt"
-        | "saveDelivery" => STORE,
+        | "saveDelivery"
+        | "returnDelivery"
+        | "voidDelivery" => STORE,
         "stockCounts"
         | "writeOffs"
         | "itemMovements"
@@ -459,7 +461,8 @@ pub fn roles_for(method: &str) -> &'static [&'static str] {
         | "findSalesOrder"
         | "deliveries"
         | "findDelivery"
-        | "backorders" => STORE_BOOKS,
+        | "backorders"
+        | "deliveryReturns" => STORE_BOOKS,
         "openShift" | "currentShift" | "cashInOut" | "closeShift" | "postCashSale" | "postSale"
         | "holdSale" | "returnSale" | "heldSales" | "recallSale" => TILL,
         "zReport" | "licenceMode" | "shifts" | "priceSale" | "findReceipt" | "findReturn"

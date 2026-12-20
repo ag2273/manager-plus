@@ -52,7 +52,7 @@ export function Warehouses({ canChange, canSeeValues }: { canChange: boolean; ca
       {tab === "low" && <LowStockView warehouses={warehouses} canChange={canChange} />}
       {tab === "movements" && <MovementsView warehouses={warehouses} />}
       {tab === "deliver" && <DeliverView />}
-      {tab === "deliveries" && <DeliveryList canSeeValues={canSeeValues} />}
+      {tab === "deliveries" && <DeliveryList canSeeValues={canSeeValues} canReturn={canChange} />}
     </>
   );
 }

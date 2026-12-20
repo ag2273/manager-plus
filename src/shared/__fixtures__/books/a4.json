@@ -126,6 +126,7 @@
     "notes": "الدفعة الأولى",
     "deliveredBy": "أيمن",
     "invoiceNumber": null,
+    "voidedOn": null,
     "net": 120000,
     "cost": 135000,
     "lines": [
@@ -138,6 +139,7 @@
         "unit": "base",
         "unitName": "قطعة",
         "quantity": 1000,
+        "returned": 0,
         "unitPrice": 120000,
         "net": 120000,
         "cost": 135000,

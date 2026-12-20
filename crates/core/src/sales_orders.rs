@@ -89,12 +89,14 @@ pub struct SalesOrder {
     pub lines: Vec<SalesOrderLine>,
 }
 
-/** What delivery notes have taken from order line `l`, in base units. */
+/** What delivery notes have taken from order line `l` and still hold, in base units. */
 pub(crate) const DELIVERED_BASE: &str =
-    "(SELECT COALESCE(SUM(d.base_quantity), 0) FROM sales_delivery_lines d WHERE d.order_line_id = l.id)";
+    "(SELECT COALESCE(SUM(k.base_quantity), 0) FROM sales_delivery_kept k WHERE k.order_line_id = l.id)";
 /** The same, in the line's unit. */
 pub(crate) const DELIVERED: &str =
-    "(SELECT COALESCE(SUM(d.quantity), 0) FROM sales_delivery_lines d WHERE d.order_line_id = l.id)";
+    "(SELECT COALESCE(SUM(k.quantity), 0) FROM sales_delivery_kept k WHERE k.order_line_id = l.id)";
+/** Whether any delivery note, even one returned or voided since, names order line `l`. */
+const TOUCHED: &str = "EXISTS (SELECT 1 FROM sales_delivery_lines d WHERE d.order_line_id = l.id)";
 
 /** The id of an open order, refusing a missing, cancelled or fully delivered one. */
 pub fn open_order(conn: &Connection, number: i64) -> Result<i64> {
@@ -214,7 +216,11 @@ fn write_lines(
     short_items(conn, warehouse_id, priced)
 }
 
-/** Lines already delivered keep their item, unit and price; the rest is replaced (decision 15). */
+/**
+ * Lines already delivered keep their item, unit and price; the rest is replaced (decision 15). A
+ * line whose deliveries all came back keeps its item and unit, as delivery notes name it, but its
+ * price may change.
+ */
 fn rewrite_lines(
     conn: &Connection,
     order_id: i64,
@@ -225,7 +231,7 @@ fn rewrite_lines(
     let delivered: Vec<Kept> = conn
         .prepare_cached(&format!(
             "SELECT l.id, l.item_id, l.unit, {DELIVERED}, l.unit_price, l.discount FROM sales_order_lines l
-              WHERE l.order_id = ? AND {DELIVERED} > 0 ORDER BY l.id"
+              WHERE l.order_id = ? AND {TOUCHED} ORDER BY l.id"
         ))?
         .query_map([order_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
         .collect::<rusqlite::Result<_>>()?;
@@ -242,7 +248,9 @@ fn rewrite_lines(
                 format!("Line {line_id} has deliveries and must stay on the order"),
             );
         };
-        if l.quantity < *taken || l.unit_price != *unit_price || l.discount != *discount {
+        if *taken > 0
+            && (l.quantity < *taken || l.unit_price != *unit_price || l.discount != *discount)
+        {
             return refuse(
                 "order_line_delivered",
                 format!("Line {line_id} has deliveries: only its undelivered quantity can change"),
@@ -251,12 +259,12 @@ fn rewrite_lines(
         used[i] = true;
         let base_quantity = to_base_quantity(conn, &lines[i].unit_line())?;
         conn.execute(
-            "UPDATE sales_order_lines SET quantity = ?, base_quantity = ? WHERE id = ?",
-            params![l.quantity, base_quantity, line_id],
+            "UPDATE sales_order_lines SET quantity = ?, base_quantity = ?, unit_price = ?, discount = ? WHERE id = ?",
+            params![l.quantity, base_quantity, l.unit_price, l.discount, line_id],
         )?;
     }
     conn.execute(
-        &format!("DELETE FROM sales_order_lines AS l WHERE l.order_id = ? AND {DELIVERED} = 0"),
+        &format!("DELETE FROM sales_order_lines AS l WHERE l.order_id = ? AND NOT {TOUCHED}"),
         [order_id],
     )?;
     for (i, (given, l)) in lines.iter().zip(&priced.lines).enumerate() {

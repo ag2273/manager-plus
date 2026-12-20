@@ -11,9 +11,12 @@ use crate::invoices::{
 };
 use crate::items::Quantity;
 use crate::ledger::{post_journal_entry, JournalEntryInput, JournalLine, Piastres};
+use crate::money::reverse_entry;
 use crate::num::mul_div_round;
 use crate::sales_orders::{find_sales_order, open_order};
-use crate::serials::{issue_serials, serials_for, serials_on_line, warranty_end, Move};
+use crate::serials::{
+    issue_serials, return_serials, serials_for, serials_on_line, warranty_end, Move,
+};
 use crate::shares::next_number;
 use crate::stock::{
     account_by_role, active_warehouse, assert_quantity, cost_of_issue, held_in, insert_movement,
@@ -22,6 +25,10 @@ use crate::stock::{
 
 /** The stock movement, serial and journal source of a delivery note. */
 pub const SOURCE: &str = "delivery";
+/** The source of a return note against a delivery (#124). */
+pub const RETURN_SOURCE: &str = "delivery_return";
+/** The source of the movements that undo a voided delivery (#124). */
+pub const VOID_SOURCE: &str = "delivery_void";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -68,12 +75,15 @@ pub struct DeliveryLine {
     pub name_en: String,
     pub unit: String,
     pub unit_name: String,
-    /** In thousandths of the line's unit. */
+    /** Delivered, in thousandths of the line's unit. */
     pub quantity: Quantity,
+    /** Brought back since by return notes (#124), in the same unit. */
+    pub returned: Quantity,
     /** The order's VAT-exclusive price per unit of the line. */
     pub unit_price: Piastres,
-    /** The order line's net (after discount) for the quantity delivered. */
+    /** The order line's net (after discount) for what the line still holds; as billed once invoiced. */
     pub net: Piastres,
+    /** What the goods still out cost, now in cost of goods sold. */
     pub cost: Piastres,
     pub serials: Vec<String>,
     /** The delivery date plus the item's warranty, for a serialised item with one. */
@@ -97,6 +107,8 @@ pub struct Delivery {
     pub delivered_by: String,
     /** The sales invoice that billed it (#123), once invoiced. */
     pub invoice_number: Option<i64>,
+    /** The date it was undone on (#124), for a voided delivery. */
+    pub voided_on: Option<IsoDate>,
     pub net: Piastres,
     pub cost: Piastres,
     pub lines: Vec<DeliveryLine>,
@@ -289,7 +301,8 @@ pub fn save_delivery(
 const SELECT: &str = "
   SELECT d.id, d.number, d.date, o.number, o.customer_id, c.name, d.warehouse_id, w.name,
          o.reference, d.notes, u.name,
-         (SELECT s.number FROM sales_delivery_invoices x JOIN sales_invoices s ON s.id = x.invoice_id WHERE x.delivery_id = d.id)
+         (SELECT s.number FROM sales_delivery_invoices x JOIN sales_invoices s ON s.id = x.invoice_id WHERE x.delivery_id = d.id),
+         d.voided_on
     FROM sales_deliveries d
     JOIN sales_orders o ON o.id = d.order_id
     JOIN customers c ON c.id = o.customer_id
@@ -310,6 +323,7 @@ fn delivery_row(r: &Row) -> rusqlite::Result<Delivery> {
         notes: r.get(9)?,
         delivered_by: r.get(10)?,
         invoice_number: r.get(11)?,
+        voided_on: r.get(12)?,
         net: 0,
         cost: 0,
         lines: vec![],
@@ -318,16 +332,51 @@ fn delivery_row(r: &Row) -> rusqlite::Result<Delivery> {
 
 fn with_lines(conn: &Connection, mut d: Delivery) -> Result<Delivery> {
     let order = find_sales_order(conn, d.order_number)?;
-    let rows: Vec<(i64, i64, Quantity, Piastres, Quantity)> = conn
+    struct Row {
+        line_id: i64,
+        order_line_id: i64,
+        quantity: Quantity,
+        returned: Quantity,
+        kept: Quantity,
+        kept_cost: Piastres,
+        before: Quantity,
+        billed: Option<Piastres>,
+    }
+    let rows: Vec<Row> = conn
         .prepare_cached(
-            "SELECT id, order_line_id, quantity, cost,
-                    (SELECT COALESCE(SUM(e.quantity), 0) FROM sales_delivery_lines e WHERE e.order_line_id = l.order_line_id AND e.id < l.id)
-               FROM sales_delivery_lines l WHERE delivery_id = ? ORDER BY id",
+            "SELECT l.id, l.order_line_id, l.quantity,
+                    (SELECT COALESCE(SUM(x.quantity), 0) FROM sales_delivery_return_lines x WHERE x.delivery_line_id = l.id),
+                    COALESCE(k.quantity, 0), COALESCE(k.cost, 0),
+                    (SELECT COALESCE(SUM(e.quantity), 0) FROM sales_delivery_kept e WHERE e.order_line_id = l.order_line_id AND e.line_id < l.id),
+                    (SELECT s.net FROM sales_invoice_delivery_lines b JOIN sales_invoice_lines s ON s.id = b.invoice_line_id WHERE b.delivery_line_id = l.id)
+               FROM sales_delivery_lines l LEFT JOIN sales_delivery_kept k ON k.line_id = l.id
+              WHERE l.delivery_id = ? ORDER BY l.id",
         )?
-        .query_map([d.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
+        .query_map([d.id], |r| {
+            Ok(Row {
+                line_id: r.get(0)?,
+                order_line_id: r.get(1)?,
+                quantity: r.get(2)?,
+                returned: r.get(3)?,
+                kept: r.get(4)?,
+                kept_cost: r.get(5)?,
+                before: r.get(6)?,
+                billed: r.get(7)?,
+            })
+        })?
         .collect::<rusqlite::Result<_>>()?;
     let mut lines = Vec::with_capacity(rows.len());
-    for (line_id, order_line_id, quantity, cost, before) in rows {
+    for row in rows {
+        let Row {
+            line_id,
+            order_line_id,
+            quantity,
+            returned,
+            kept,
+            kept_cost,
+            before,
+            billed,
+        } = row;
         let Some(o) = order.lines.iter().find(|l| l.line_id == order_line_id) else {
             continue;
         };
@@ -346,9 +395,10 @@ fn with_lines(conn: &Connection, mut d: Delivery) -> Result<Delivery> {
             unit: o.line.unit.clone(),
             unit_name: o.unit_name.clone(),
             quantity,
+            returned,
             unit_price: o.line.unit_price,
-            net: share_of_net(o.line.net, o.line.quantity, before, quantity),
-            cost,
+            net: billed.unwrap_or_else(|| share_of_net(o.line.net, o.line.quantity, before, kept)),
+            cost: kept_cost,
             serials,
             warranty_ends,
         });
@@ -482,6 +532,9 @@ fn to_bill(conn: &Connection, date: &str, numbers: &[i64]) -> Result<Vec<Deliver
     let mut deliveries: Vec<Delivery> = Vec::with_capacity(numbers.len());
     for &number in numbers {
         let d = find_delivery(conn, number)?;
+        if d.voided_on.is_some() {
+            return refuse("delivery_voided", format!("Delivery note {number} is void"));
+        }
         if let Some(invoice) = d.invoice_number {
             return Err(BusinessError::new(
                 "delivery_invoiced",
@@ -514,19 +567,22 @@ fn billed_lines(deliveries: &[Delivery]) -> Vec<(&DeliveryLine, InvoiceLineInput
     deliveries
         .iter()
         .flat_map(|d| d.lines.iter())
+        .filter(|l| l.quantity > l.returned)
         .map(|l| {
-            let gross = mul_div_round(l.quantity, l.unit_price, 1000);
+            // What the line still holds once its returns came back (#124).
+            let quantity = l.quantity - l.returned;
+            let gross = mul_div_round(quantity, l.unit_price, 1000);
             let input = if gross >= l.net {
                 InvoiceLineInput {
                     item_id: l.item_id,
                     unit: l.unit.clone(),
-                    quantity: l.quantity as f64,
+                    quantity: quantity as f64,
                     unit_price: l.unit_price as f64,
                     discount: (gross > l.net).then_some((gross - l.net) as f64),
                     serials: None,
                 }
             } else {
-                as_invoice_line(l.item_id, l.unit.clone(), l.quantity, l.net)
+                as_invoice_line(l.item_id, l.unit.clone(), quantity, l.net)
             };
             (l, input)
         })
@@ -652,4 +708,342 @@ pub fn invoice_deliveries(
         total: priced.total,
         below_zero: Vec::new(),
     })
+}
+
+/** Goods coming back from the customer against an uninvoiced delivery note (#124). */
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryReturnInput {
+    pub date: IsoDate,
+    pub delivery_number: i64,
+    #[serde(default)]
+    pub reason: String,
+    /** Each names a line of the delivery note (its `lineId`) and how much comes back. */
+    pub lines: Vec<DeliveryLineInput>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryReturnLine {
+    /** The delivery note line it takes back. */
+    pub delivery_line_id: i64,
+    pub item_id: i64,
+    pub name_ar: String,
+    pub name_en: String,
+    pub unit: String,
+    pub unit_name: String,
+    /** In thousandths of the line's unit. */
+    pub quantity: Quantity,
+    /** At the delivery's cost. */
+    pub cost: Piastres,
+    pub serials: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryReturn {
+    pub id: i64,
+    pub number: i64,
+    pub date: IsoDate,
+    pub delivery_number: i64,
+    pub order_number: i64,
+    pub customer_id: i64,
+    pub customer_name: String,
+    pub warehouse_id: i64,
+    pub warehouse_name: String,
+    pub reason: String,
+    pub returned_by: String,
+    pub cost: Piastres,
+    pub lines: Vec<DeliveryReturnLine>,
+}
+
+/** A delivery that can still be returned or voided: there, not void, not invoiced, not later than `date`. */
+fn standing_delivery(conn: &Connection, number: i64, date: &str) -> Result<Delivery> {
+    assert_iso_date(date)?;
+    let d = find_delivery(conn, number)?;
+    if d.voided_on.is_some() {
+        return refuse("delivery_voided", format!("Delivery note {number} is void"));
+    }
+    if let Some(invoice) = d.invoice_number {
+        return Err(BusinessError::new(
+            "delivery_invoiced",
+            format!("Delivery note {number} is on invoice {invoice}; use a credit note"),
+        )
+        .with_detail(invoice.to_string()));
+    }
+    if date < d.date.as_str() {
+        return refuse(
+            "date_range_invalid",
+            format!("The date {date} is before the delivery's {}", d.date),
+        );
+    }
+    Ok(d)
+}
+
+/**
+ * Takes goods back from an uninvoiced delivery at the delivery's cost: Dr Stock, Cr Cost of goods
+ * sold, into the warehouse they left from. The quantity goes back on the order as undelivered (it
+ * stays cancelled on a closed order). The return note's number.
+ */
+pub fn return_delivery(
+    conn: &Connection,
+    input: &DeliveryReturnInput,
+    user_id: i64,
+) -> Result<i64> {
+    let d = standing_delivery(conn, input.delivery_number, &input.date)?;
+    if input.lines.is_empty() {
+        return refuse("return_needs_lines", "A return needs at least one line");
+    }
+    let number = next_number(conn, "sales_delivery_returns")?;
+    conn.execute(
+        "INSERT INTO sales_delivery_returns (number, date, delivery_id, reason, user_id) VALUES (?, ?, ?, ?, ?)",
+        params![number, input.date, d.id, input.reason.trim(), user_id],
+    )?;
+    let id = conn.last_insert_rowid();
+    let mut total: Piastres = 0;
+    for given in &input.lines {
+        let quantity = assert_quantity(given.quantity)?;
+        let kept: Option<(Quantity, Quantity, Piastres)> = conn
+            .query_row(
+                "SELECT quantity, base_quantity, cost FROM sales_delivery_kept WHERE line_id = ? AND delivery_id = ?",
+                params![given.line_id, d.id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (Some((kept_quantity, kept_base, kept_cost)), Some(line)) =
+            (kept, d.lines.iter().find(|l| l.line_id == given.line_id))
+        else {
+            return refuse(
+                "line_not_found",
+                format!("Line {} is not on this delivery note", given.line_id),
+            );
+        };
+        if quantity > kept_quantity {
+            return refuse(
+                "return_exceeds_delivery",
+                format!("Line {} has {kept_quantity} left to return", given.line_id),
+            );
+        }
+        // The last of a line takes what is left, so the delivery's cost comes back exactly.
+        let (base_quantity, cost) = if quantity == kept_quantity {
+            (kept_base, kept_cost)
+        } else {
+            (
+                to_base_quantity(
+                    conn,
+                    &UnitLine {
+                        item_id: line.item_id,
+                        unit: line.unit.clone(),
+                        quantity: given.quantity,
+                        serials: None,
+                    },
+                )?,
+                mul_div_round(kept_cost, quantity, kept_quantity),
+            )
+        };
+        let serials = serials_for(conn, line.item_id, base_quantity, given.serials.as_deref())?;
+        conn.execute(
+            "INSERT INTO sales_delivery_return_lines (return_id, delivery_line_id, quantity, base_quantity, cost)
+             VALUES (?, ?, ?, ?, ?)",
+            params![id, given.line_id, quantity, base_quantity, cost],
+        )?;
+        let return_line = conn.last_insert_rowid();
+        return_serials(
+            conn,
+            line.item_id,
+            &serials,
+            (SOURCE, d.id),
+            &Move {
+                date: &input.date,
+                warehouse_id: d.warehouse_id,
+                source: RETURN_SOURCE,
+                source_id: id,
+                line_id: Some(return_line),
+            },
+        )?;
+        insert_movement(
+            conn,
+            NewMovement {
+                date: &input.date,
+                item_id: line.item_id,
+                warehouse_id: d.warehouse_id,
+                quantity: base_quantity,
+                value: cost,
+                source: RETURN_SOURCE,
+                source_id: id,
+            },
+        )?;
+        total += cost;
+    }
+    if total > 0 {
+        let entry_id = post_journal_entry(
+            conn,
+            &JournalEntryInput {
+                date: input.date.clone(),
+                memo: format!(
+                    "مرتجع {number} من {} على إذن تسليم {} (أمر بيع {})",
+                    d.customer_name, d.number, d.order_number
+                ),
+                lines: vec![
+                    JournalLine::debit(account_by_role(conn, "stock")?, total),
+                    JournalLine::credit(account_by_role(conn, "cost_of_goods_sold")?, total),
+                ],
+            },
+            RETURN_SOURCE,
+        )?;
+        conn.execute(
+            "UPDATE sales_delivery_returns SET entry_id = ? WHERE id = ?",
+            params![entry_id, id],
+        )?;
+    }
+    Ok(number)
+}
+
+/** Every return note against a delivery, newest first. */
+pub fn list_delivery_returns(conn: &Connection) -> Result<Vec<DeliveryReturn>> {
+    let notes: Vec<DeliveryReturn> = conn
+        .prepare(
+            "SELECT n.id, n.number, n.date, d.number, o.number, o.customer_id, c.name, d.warehouse_id, w.name, n.reason, u.name
+               FROM sales_delivery_returns n
+               JOIN sales_deliveries d ON d.id = n.delivery_id
+               JOIN sales_orders o ON o.id = d.order_id
+               JOIN customers c ON c.id = o.customer_id
+               JOIN warehouses w ON w.id = d.warehouse_id
+               JOIN users u ON u.id = n.user_id
+              ORDER BY n.number DESC",
+        )?
+        .query_map([], |r| {
+            Ok(DeliveryReturn {
+                id: r.get(0)?,
+                number: r.get(1)?,
+                date: r.get(2)?,
+                delivery_number: r.get(3)?,
+                order_number: r.get(4)?,
+                customer_id: r.get(5)?,
+                customer_name: r.get(6)?,
+                warehouse_id: r.get(7)?,
+                warehouse_name: r.get(8)?,
+                reason: r.get(9)?,
+                returned_by: r.get(10)?,
+                cost: 0,
+                lines: vec![],
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    notes
+        .into_iter()
+        .map(|mut n| {
+            let lines: Vec<(i64, DeliveryReturnLine)> = conn
+                .prepare_cached(
+                    "SELECT x.id, x.delivery_line_id, l.item_id, i.name_ar, i.name_en, l.unit, u.name, x.quantity, x.cost
+                       FROM sales_delivery_return_lines x
+                       JOIN sales_delivery_lines g ON g.id = x.delivery_line_id
+                       JOIN sales_order_lines l ON l.id = g.order_line_id
+                       JOIN items i ON i.id = l.item_id
+                       JOIN item_units u ON u.item_id = l.item_id AND u.kind = l.unit
+                      WHERE x.return_id = ? ORDER BY x.id",
+                )?
+                .query_map([n.id], |r| {
+                    Ok((
+                        r.get(0)?,
+                        DeliveryReturnLine {
+                            delivery_line_id: r.get(1)?,
+                            item_id: r.get(2)?,
+                            name_ar: r.get(3)?,
+                            name_en: r.get(4)?,
+                            unit: r.get(5)?,
+                            unit_name: r.get(6)?,
+                            quantity: r.get(7)?,
+                            cost: r.get(8)?,
+                            serials: vec![],
+                        },
+                    ))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            n.lines = lines
+                .into_iter()
+                .map(|(line_id, mut l)| {
+                    l.serials = serials_on_line(conn, RETURN_SOURCE, n.id, line_id)?;
+                    Ok(l)
+                })
+                .collect::<Result<_>>()?;
+            n.cost = n.lines.iter().map(|l| l.cost).sum();
+            Ok(n)
+        })
+        .collect()
+}
+
+/**
+ * Undoes a delivery with nothing invoiced or returned: its goods come back into stock and its
+ * entry is reversed on `date`. The note keeps its number, marked void, and the order expects to
+ * deliver the goods again.
+ */
+pub fn void_delivery(conn: &Connection, number: i64, date: &str) -> Result<()> {
+    let d = standing_delivery(conn, number, date)?;
+    let returns: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM sales_delivery_returns WHERE delivery_id = ?",
+        [d.id],
+        |r| r.get(0),
+    )?;
+    if returns > 0 {
+        return refuse(
+            "delivery_has_returns",
+            format!("Delivery note {number} has return notes"),
+        );
+    }
+    let lines: Vec<(i64, Quantity, Piastres)> = conn
+        .prepare("SELECT id, base_quantity, cost FROM sales_delivery_lines WHERE delivery_id = ? ORDER BY id")?
+        .query_map([d.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (line_id, base_quantity, cost) in lines {
+        let Some(line) = d.lines.iter().find(|l| l.line_id == line_id) else {
+            continue;
+        };
+        return_serials(
+            conn,
+            line.item_id,
+            &line.serials,
+            (SOURCE, d.id),
+            &Move {
+                date,
+                warehouse_id: d.warehouse_id,
+                source: VOID_SOURCE,
+                source_id: d.id,
+                line_id: Some(line_id),
+            },
+        )?;
+        insert_movement(
+            conn,
+            NewMovement {
+                date,
+                item_id: line.item_id,
+                warehouse_id: d.warehouse_id,
+                quantity: base_quantity,
+                value: cost,
+                source: VOID_SOURCE,
+                source_id: d.id,
+            },
+        )?;
+    }
+    let entry_id: Option<i64> = conn.query_row(
+        "SELECT entry_id FROM sales_deliveries WHERE id = ?",
+        [d.id],
+        |r| r.get(0),
+    )?;
+    let reversal = match entry_id {
+        Some(entry_id) => {
+            let memo: String = conn.query_row(
+                "SELECT memo FROM journal_entries WHERE id = ?",
+                [entry_id],
+                |r| r.get(0),
+            )?;
+            Some(reverse_entry(conn, entry_id, &memo, date)?)
+        }
+        None => None,
+    };
+    conn.execute(
+        "UPDATE sales_deliveries SET voided_on = ?, void_entry_id = ? WHERE id = ?",
+        params![date, reversal, d.id],
+    )?;
+    Ok(())
 }
