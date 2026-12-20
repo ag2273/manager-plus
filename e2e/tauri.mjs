@@ -463,6 +463,15 @@ try {
   });
   check(fromDelivery === true, `a sales invoice from a delivery note bills it without moving stock through the Rust core${fromDelivery === true ? "" : `: ${fromDelivery}`}`);
 
+  // The invoiced delivery takes no return before invoicing; a credit note is the way (#124).
+  const noReturn = await run(session, async () => {
+    const note = (await window.api.call("deliveries", [])).value.find((d) => d.invoiceNumber !== null);
+    const refused = await window.api.call("returnDelivery", [{ date: "2026-02-11", deliveryNumber: note.number, lines: [{ lineId: note.lines[0].lineId, quantity: 1000 }] }]);
+    const listed = await window.api.call("deliveryReturns", []);
+    return !refused.ok && refused.code === "delivery_invoiced" && listed.ok && listed.value.length === 0 ? true : JSON.stringify({ refused, listed });
+  });
+  check(noReturn === true, `an invoiced delivery note refuses a return through the Rust core${noReturn === true ? "" : `: ${noReturn}`}`);
+
   const rss = Number(/VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${await appPid()}/status`, "utf8"))?.[1] ?? 0);
   if (rss) console.log(`  app RAM (resident): ${Math.round(rss / 1024)} MB`);
 } finally {

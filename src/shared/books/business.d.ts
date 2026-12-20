@@ -29,7 +29,7 @@ import type { AuditEntry, NewUser, User, UserChanges } from "./users";
 import type { SetupStatus } from "./setup";
 import type { PurchaseOrder, PurchaseOrderInput } from "./purchase-orders";
 import type { SalesOrder, SalesOrderInput, SavedSalesOrder } from "./sales-orders";
-import type { BackorderRow, DeliveredNotInvoiced, Delivery, DeliveryInput, DeliveryInvoiceInput, SavedDelivery } from "./deliveries";
+import type { BackorderRow, DeliveredNotInvoiced, Delivery, DeliveryInput, DeliveryInvoiceInput, DeliveryReturn, DeliveryReturnInput, SavedDelivery } from "./deliveries";
 export type BusinessSettings = {
     name: string;
     address: string;
@@ -236,6 +236,12 @@ export declare class Business {
     priceDeliveryInvoice(date: IsoDate, deliveryNumbers: number[]): PricedInvoice;
     /** Bills uninvoiced deliveries of one customer: revenue, output VAT and the receivable only; queued for the ETA. */
     invoiceDeliveries(invoice: DeliveryInvoiceInput): SalesInvoiceResult;
+    /** Takes goods back from an uninvoiced delivery at its cost; the return note's number. */
+    returnDelivery(note: DeliveryReturnInput): number;
+    /** Return notes against deliveries, newest first. */
+    deliveryReturns(): DeliveryReturn[];
+    /** Undoes a delivery with nothing invoiced or returned, by a reversing entry on the date given. */
+    voidDelivery(number: number, date: IsoDate): void;
     /** What open sales orders reserve of an item, by warehouse. */
     reservedStock(itemId: number): StockOnHand;
     /** On hand less reserved, by warehouse; below zero where more is promised than held. */

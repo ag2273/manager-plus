@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { BackorderRow, DeliveredNotInvoiced, Delivery, DeliveryLineInput } from "../../../shared/books/deliveries";
+import type { BackorderRow, DeliveredNotInvoiced, Delivery, DeliveryLineInput, DeliveryReturn } from "../../../shared/books/deliveries";
 import type { PricedInvoice } from "../../../shared/books/invoices";
 import type { SalesOrder } from "../../../shared/books/sales-orders";
 import type { Warehouse } from "../../../shared/books/stock";
@@ -214,7 +214,7 @@ function DeliveryForm({ order, onSaved }: { order: SalesOrder; onSaved: (message
  * Delivery notes, newest first, printed with or without prices; what open orders still owe; and,
  * for those who see the books, what is delivered but not invoiced.
  */
-export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
+export function DeliveryList({ canSeeValues, canReturn }: { canSeeValues: boolean; canReturn: boolean }) {
   const [deliveries, setDeliveries] = useState<Delivery[]>([]);
   const [backorders, setBackorders] = useState<BackorderRow[]>([]);
   const [pending, setPending] = useState<DeliveredNotInvoiced | null>(null);
@@ -222,6 +222,10 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
   const [picked, setPicked] = useState<number[]>([]);
   const [invoicing, setInvoicing] = useState(false);
   const [posted, setPosted] = useState<number | null>(null);
+  const [returns, setReturns] = useState<DeliveryReturn[]>([]);
+  const [returning, setReturning] = useState<Delivery | null>(null);
+  const [voiding, setVoiding] = useState<Delivery | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const { send, message } = useA4();
 
   const reload = useCallback(async () => {
@@ -229,6 +233,8 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
     if (d.ok) setDeliveries(d.value);
     const b = await business.backorders();
     if (b.ok) setBackorders(b.value);
+    const n = await business.deliveryReturns();
+    if (n.ok) setReturns(n.value);
     if (canSeeValues) {
       const p = await business.deliveredNotInvoiced();
       if (p.ok) setPending(p.value);
@@ -241,9 +247,38 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
   const togglePick = (n: number) => setPicked(picked.includes(n) ? picked.filter((x) => x !== n) : [...picked, n]);
   const chosen = deliveries.filter((d) => picked.includes(d.number)).sort((a, b) => a.number - b.number);
 
+  const standing = (d: Delivery) => canReturn && d.invoiceNumber === null && d.voidedOn === null;
+
   const columns = canSeeValues ? 8 : 7;
   return (
     <>
+      {done && (
+        <div role="status" className="ok">
+          {done}
+        </div>
+      )}
+      {returning && (
+        <ReturnForm
+          delivery={returning}
+          onCancel={() => setReturning(null)}
+          onSaved={async (number) => {
+            setReturning(null);
+            setDone(ar.deliveries.returnSaved(number));
+            await reload();
+          }}
+        />
+      )}
+      {voiding && (
+        <VoidForm
+          delivery={voiding}
+          onCancel={() => setVoiding(null)}
+          onVoided={async () => {
+            setDone(ar.deliveries.voidDone(voiding.number));
+            setVoiding(null);
+            await reload();
+          }}
+        />
+      )}
       {posted !== null && (
         <div role="status" className="ok">
           {ar.deliveries.invoicePosted(posted)}
@@ -344,12 +379,41 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
                   <td className="muted">
                     {d.deliveredBy}
                     {d.invoiceNumber !== null && <span className="chip"> {ar.deliveries.invoiced(d.invoiceNumber)}</span>}
+                    {d.voidedOn !== null && <span className="chip chip-warn"> {ar.deliveries.voidedChip}</span>}
                   </td>
                   <td>
                     <div className="actions">
                       <button type="button" className="btn btn-small" aria-expanded={open === d.id} onClick={() => setOpen(open === d.id ? null : d.id)}>
                         {ar.deliveries.details}
                       </button>
+                      {standing(d) && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-small"
+                            onClick={() => {
+                              setDone(null);
+                              setVoiding(null);
+                              setReturning(d);
+                            }}
+                          >
+                            {ar.deliveries.returnAction}
+                          </button>
+                          {d.lines.every((l) => l.returned === 0) && (
+                            <button
+                              type="button"
+                              className="btn btn-small"
+                              onClick={() => {
+                                setDone(null);
+                                setReturning(null);
+                                setVoiding(d);
+                              }}
+                            >
+                              {ar.deliveries.voidAction}
+                            </button>
+                          )}
+                        </>
+                      )}
                       <button type="button" className="btn btn-small" onClick={() => void send({ kind: "delivery", number: d.number, prices: false, output: "print" })}>
                         {ar.parties.print} ({ar.deliveries.withoutPrices})
                       </button>
@@ -371,6 +435,7 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
                             <th>{ar.deliveries.item}</th>
                             <th className="col-type">{ar.deliveries.unit}</th>
                             <th className="col-money">{ar.deliveries.quantity}</th>
+                            <th className="col-money">{ar.deliveries.returned}</th>
                             {canSeeValues && <th className="col-money">{ar.deliveries.value}</th>}
                             <th>{ar.deliveries.serials}</th>
                           </tr>
@@ -381,6 +446,7 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
                               <td>{l.nameAr}</td>
                               <td className="muted">{l.unitName}</td>
                               <td className="num">{formatQuantity(l.quantity)}</td>
+                              <td className="num">{l.returned > 0 ? formatQuantity(l.returned) : ""}</td>
                               {canSeeValues && <td className="num">{formatMoney(l.net)}</td>}
                               <td dir="ltr" className="small">
                                 {l.serials.join("، ")}
@@ -393,6 +459,50 @@ export function DeliveryList({ canSeeValues }: { canSeeValues: boolean }) {
                   </tr>
                 ),
               ])}
+            </tbody>
+          </table>
+        )}
+      </section>
+      <section className="table-card" aria-label={ar.deliveries.returns}>
+        <h2>{ar.deliveries.returns}</h2>
+        {returns.length === 0 ? (
+          <p className="muted empty">{ar.deliveries.returnsNone}</p>
+        ) : (
+          <table>
+            <thead>
+              <tr>
+                <th className="col-type">{ar.deliveries.returnNumber}</th>
+                <th className="col-type">{ar.deliveries.date}</th>
+                <th className="col-type">{ar.deliveries.number}</th>
+                <th>{ar.deliveries.customer}</th>
+                <th>{ar.deliveries.details}</th>
+                <th>{ar.deliveries.reason}</th>
+                {canSeeValues && <th className="col-money">{ar.deliveries.cost}</th>}
+                <th className="col-type">{ar.deliveries.returnedBy}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {returns.map((n) => (
+                <tr key={n.id}>
+                  <td>{n.number}</td>
+                  <td className="muted">{n.date}</td>
+                  <td>{n.deliveryNumber}</td>
+                  <td>{n.customerName}</td>
+                  <td className="small">
+                    {n.lines.map((l) => (
+                      <div key={l.deliveryLineId}>
+                        {l.nameAr}: {formatQuantity(l.quantity)} {l.unitName}
+                        {l.serials.length > 0 && <span dir="ltr"> ({l.serials.join("، ")})</span>}
+                      </div>
+                    ))}
+                  </td>
+                  <td className="muted" dir="auto">
+                    {n.reason}
+                  </td>
+                  {canSeeValues && <td className="num">{formatMoney(n.cost)}</td>}
+                  <td className="muted">{n.returnedBy}</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
@@ -525,6 +635,154 @@ function DeliveryInvoiceForm({ deliveries, onPosted }: { deliveries: Delivery[];
       <button type="submit" className="btn btn-primary">
         {ar.deliveries.postInvoice}
       </button>
+    </form>
+  );
+}
+
+/** Goods coming back from the customer against one uninvoiced delivery, at its cost (#124). */
+function ReturnForm({ delivery, onSaved, onCancel }: { delivery: Delivery; onSaved: (number: number) => void | Promise<void>; onCancel: () => void }) {
+  const [serialised, setSerialised] = useState<Set<number>>(new Set());
+  const [date, setDate] = useState(today());
+  const [reason, setReason] = useState("");
+  const [quantities, setQuantities] = useState<Record<number, string>>({});
+  const [serials, setSerials] = useState<Record<number, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const kept = (l: Delivery["lines"][number]) => l.quantity - l.returned;
+
+  useEffect(() => {
+    void business.items().then((r) => r.ok && setSerialised(new Set(r.value.filter((i) => i.serialised).map((i) => i.id))));
+  }, []);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const lines: DeliveryLineInput[] = [];
+    for (const l of delivery.lines) {
+      const text = (quantities[l.lineId] ?? "").trim();
+      if (text === "") continue;
+      const quantity = parseQuantity(text);
+      if (quantity === null) {
+        setError(ar.errors["quantity_invalid"]!);
+        return;
+      }
+      if (quantity === 0) continue;
+      const given = splitSerials(serials[l.lineId] ?? "");
+      lines.push({ lineId: l.lineId, quantity, ...(given.length > 0 ? { serials: given } : {}) });
+    }
+    setSaving(true);
+    const result = await business.returnDelivery({ date, deliveryNumber: delivery.number, reason, lines });
+    setSaving(false);
+    if (!result.ok) {
+      setError(errorText(result));
+      return;
+    }
+    await onSaved(result.value);
+  }
+
+  return (
+    <form className="card" onSubmit={submit} aria-label={ar.deliveries.returnTitle(delivery.number)}>
+      <p className="muted">
+        {ar.deliveries.returnTitle(delivery.number)} · {delivery.customerName} · {ar.deliveries.returnHint}
+      </p>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <div className="form-row">
+        <label className="field narrow">
+          {ar.deliveries.date}
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </label>
+        <label className="field">
+          {ar.deliveries.reason}
+          <input dir="auto" value={reason} onChange={(e) => setReason(e.target.value)} />
+        </label>
+      </div>
+      <table className="lines">
+        <thead>
+          <tr>
+            <th>{ar.deliveries.item}</th>
+            <th className="col-type">{ar.deliveries.unit}</th>
+            <th className="col-money">{ar.deliveries.kept}</th>
+            <th className="col-money">{ar.deliveries.returnQuantity}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {delivery.lines.map((l) => (
+            <tr key={l.lineId}>
+              <td>
+                {l.nameAr}
+                {serialised.has(l.itemId) && kept(l) > 0 && <SerialsField name={l.nameAr} value={serials[l.lineId] ?? ""} onChange={(text) => setSerials({ ...serials, [l.lineId]: text })} />}
+              </td>
+              <td className="muted">{l.unitName}</td>
+              <td className="num">{formatQuantity(kept(l))}</td>
+              <td>
+                <input
+                  dir="ltr"
+                  inputMode="decimal"
+                  aria-label={`${ar.deliveries.returnQuantity}: ${l.nameAr}`}
+                  disabled={kept(l) === 0}
+                  value={quantities[l.lineId] ?? ""}
+                  onChange={(e) => setQuantities({ ...quantities, [l.lineId]: e.target.value })}
+                />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="actions">
+        <button type="submit" className="btn btn-primary" disabled={saving}>
+          {ar.deliveries.saveReturn}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          {ar.deliveries.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+/** Voiding a delivery with nothing invoiced or returned, by a reversing entry on the date given (#124). */
+function VoidForm({ delivery, onVoided, onCancel }: { delivery: Delivery; onVoided: () => void | Promise<void>; onCancel: () => void }) {
+  const [date, setDate] = useState(today());
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setSaving(true);
+    const result = await business.voidDelivery(delivery.number, date);
+    setSaving(false);
+    if (!result.ok) {
+      setError(errorText(result));
+      return;
+    }
+    await onVoided();
+  }
+
+  return (
+    <form className="card" onSubmit={submit} aria-label={ar.deliveries.voidTitle(delivery.number)}>
+      <p className="muted">
+        {ar.deliveries.voidTitle(delivery.number)} · {delivery.customerName} · {ar.deliveries.voidHint}
+      </p>
+      {error && (
+        <div role="alert" className="error">
+          {error}
+        </div>
+      )}
+      <label className="field narrow">
+        {ar.deliveries.date}
+        <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </label>
+      <div className="actions">
+        <button type="submit" className="btn btn-danger" disabled={saving}>
+          {ar.deliveries.voidConfirm}
+        </button>
+        <button type="button" className="btn" onClick={onCancel}>
+          {ar.deliveries.cancel}
+        </button>
+      </div>
     </form>
   );
 }

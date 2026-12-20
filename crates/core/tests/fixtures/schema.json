@@ -109,6 +109,18 @@
  },
  {
   "type": "index",
+  "name": "sales_delivery_return_lines_line",
+  "tbl_name": "sales_delivery_return_lines",
+  "sql": "CREATE INDEX sales_delivery_return_lines_line ON sales_delivery_return_lines (delivery_line_id)"
+ },
+ {
+  "type": "index",
+  "name": "sales_delivery_returns_delivery",
+  "tbl_name": "sales_delivery_returns",
+  "sql": "CREATE INDEX sales_delivery_returns_delivery ON sales_delivery_returns (delivery_id)"
+ },
+ {
+  "type": "index",
   "name": "sales_order_lines_item",
   "tbl_name": "sales_order_lines",
   "sql": "CREATE INDEX sales_order_lines_item ON sales_order_lines (item_id)"
@@ -309,6 +321,12 @@
   "type": "index",
   "name": "sqlite_autoindex_sales_deliveries_1",
   "tbl_name": "sales_deliveries",
+  "sql": null
+ },
+ {
+  "type": "index",
+  "name": "sqlite_autoindex_sales_delivery_returns_1",
+  "tbl_name": "sales_delivery_returns",
   "sql": null
  },
  {
@@ -639,7 +657,7 @@
   "type": "table",
   "name": "sales_deliveries",
   "tbl_name": "sales_deliveries",
-  "sql": "CREATE TABLE sales_deliveries (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          order_id INTEGER NOT NULL REFERENCES sales_orders (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          notes TEXT NOT NULL,\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
+  "sql": "CREATE TABLE sales_deliveries (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          order_id INTEGER NOT NULL REFERENCES sales_orders (id),\n          warehouse_id INTEGER NOT NULL REFERENCES warehouses (id),\n          notes TEXT NOT NULL,\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        , voided_on TEXT, void_entry_id INTEGER REFERENCES journal_entries (id)) STRICT"
  },
  {
   "type": "table",
@@ -652,6 +670,18 @@
   "name": "sales_delivery_lines",
   "tbl_name": "sales_delivery_lines",
   "sql": "CREATE TABLE sales_delivery_lines (\n          id INTEGER PRIMARY KEY,\n          delivery_id INTEGER NOT NULL REFERENCES sales_deliveries (id),\n          order_line_id INTEGER NOT NULL REFERENCES sales_order_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          cost INTEGER NOT NULL\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_delivery_return_lines",
+  "tbl_name": "sales_delivery_return_lines",
+  "sql": "CREATE TABLE sales_delivery_return_lines (\n          id INTEGER PRIMARY KEY,\n          return_id INTEGER NOT NULL REFERENCES sales_delivery_returns (id),\n          delivery_line_id INTEGER NOT NULL REFERENCES sales_delivery_lines (id),\n          quantity INTEGER NOT NULL CHECK (quantity > 0),\n          base_quantity INTEGER NOT NULL CHECK (base_quantity > 0),\n          cost INTEGER NOT NULL CHECK (cost >= 0)\n        ) STRICT"
+ },
+ {
+  "type": "table",
+  "name": "sales_delivery_returns",
+  "tbl_name": "sales_delivery_returns",
+  "sql": "CREATE TABLE sales_delivery_returns (\n          id INTEGER PRIMARY KEY,\n          number INTEGER NOT NULL UNIQUE,\n          date TEXT NOT NULL,\n          delivery_id INTEGER NOT NULL REFERENCES sales_deliveries (id),\n          reason TEXT NOT NULL,\n          entry_id INTEGER REFERENCES journal_entries (id),\n          user_id INTEGER NOT NULL REFERENCES users (id)\n        ) STRICT"
  },
  {
   "type": "table",
@@ -832,5 +862,11 @@
   "name": "goods_receipt_kept",
   "tbl_name": "goods_receipt_kept",
   "sql": "CREATE VIEW goods_receipt_kept AS\n          SELECT g.id AS line_id, g.receipt_id, g.order_line_id,\n                 g.quantity - COALESCE(SUM(x.quantity), 0) AS quantity,\n                 g.base_quantity - COALESCE(SUM(x.base_quantity), 0) AS base_quantity,\n                 g.value - COALESCE(SUM(x.value), 0) AS value\n            FROM goods_receipt_lines g\n            JOIN goods_receipts r ON r.id = g.receipt_id AND r.voided_on IS NULL\n            LEFT JOIN goods_receipt_return_lines x ON x.receipt_line_id = g.id\n           GROUP BY g.id"
+ },
+ {
+  "type": "view",
+  "name": "sales_delivery_kept",
+  "tbl_name": "sales_delivery_kept",
+  "sql": "CREATE VIEW sales_delivery_kept AS\n          SELECT d.id AS line_id, d.delivery_id, d.order_line_id,\n                 d.quantity - COALESCE(SUM(x.quantity), 0) AS quantity,\n                 d.base_quantity - COALESCE(SUM(x.base_quantity), 0) AS base_quantity,\n                 d.cost - COALESCE(SUM(x.cost), 0) AS cost\n            FROM sales_delivery_lines d\n            JOIN sales_deliveries n ON n.id = d.delivery_id AND n.voided_on IS NULL\n            LEFT JOIN sales_delivery_return_lines x ON x.delivery_line_id = d.id\n           GROUP BY d.id"
  }
 ]
