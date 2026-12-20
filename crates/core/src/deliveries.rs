@@ -5,7 +5,10 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 
 use crate::dates::{assert_iso_date, IsoDate};
-use crate::error::{refuse, Result};
+use crate::error::{refuse, BusinessError, Result};
+use crate::invoices::{
+    as_invoice_line, price_invoice, InvoiceLineInput, PricedInvoice, SalesInvoiceResult,
+};
 use crate::items::Quantity;
 use crate::ledger::{post_journal_entry, JournalEntryInput, JournalLine, Piastres};
 use crate::num::mul_div_round;
@@ -92,6 +95,8 @@ pub struct Delivery {
     pub reference: String,
     pub notes: String,
     pub delivered_by: String,
+    /** The sales invoice that billed it (#123), once invoiced. */
+    pub invoice_number: Option<i64>,
     pub net: Piastres,
     pub cost: Piastres,
     pub lines: Vec<DeliveryLine>,
@@ -283,7 +288,8 @@ pub fn save_delivery(
 
 const SELECT: &str = "
   SELECT d.id, d.number, d.date, o.number, o.customer_id, c.name, d.warehouse_id, w.name,
-         o.reference, d.notes, u.name
+         o.reference, d.notes, u.name,
+         (SELECT s.number FROM sales_delivery_invoices x JOIN sales_invoices s ON s.id = x.invoice_id WHERE x.delivery_id = d.id)
     FROM sales_deliveries d
     JOIN sales_orders o ON o.id = d.order_id
     JOIN customers c ON c.id = o.customer_id
@@ -303,6 +309,7 @@ fn delivery_row(r: &Row) -> rusqlite::Result<Delivery> {
         reference: r.get(8)?,
         notes: r.get(9)?,
         delivered_by: r.get(10)?,
+        invoice_number: r.get(11)?,
         net: 0,
         cost: 0,
         lines: vec![],
@@ -311,14 +318,16 @@ fn delivery_row(r: &Row) -> rusqlite::Result<Delivery> {
 
 fn with_lines(conn: &Connection, mut d: Delivery) -> Result<Delivery> {
     let order = find_sales_order(conn, d.order_number)?;
-    let rows: Vec<(i64, i64, Quantity, Piastres)> = conn
+    let rows: Vec<(i64, i64, Quantity, Piastres, Quantity)> = conn
         .prepare_cached(
-            "SELECT id, order_line_id, quantity, cost FROM sales_delivery_lines WHERE delivery_id = ? ORDER BY id",
+            "SELECT id, order_line_id, quantity, cost,
+                    (SELECT COALESCE(SUM(e.quantity), 0) FROM sales_delivery_lines e WHERE e.order_line_id = l.order_line_id AND e.id < l.id)
+               FROM sales_delivery_lines l WHERE delivery_id = ? ORDER BY id",
         )?
-        .query_map([d.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .query_map([d.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<rusqlite::Result<_>>()?;
     let mut lines = Vec::with_capacity(rows.len());
-    for (line_id, order_line_id, quantity, cost) in rows {
+    for (line_id, order_line_id, quantity, cost, before) in rows {
         let Some(o) = order.lines.iter().find(|l| l.line_id == order_line_id) else {
             continue;
         };
@@ -338,11 +347,7 @@ fn with_lines(conn: &Connection, mut d: Delivery) -> Result<Delivery> {
             unit_name: o.unit_name.clone(),
             quantity,
             unit_price: o.line.unit_price,
-            net: if quantity == o.line.quantity {
-                o.line.net
-            } else {
-                mul_div_round(o.line.net, quantity, o.line.quantity)
-            },
+            net: share_of_net(o.line.net, o.line.quantity, before, quantity),
             cost,
             serials,
             warranty_ends,
@@ -419,7 +424,7 @@ pub fn delivered_not_invoiced(conn: &Connection) -> Result<DeliveredNotInvoiced>
     deliveries.reverse();
     let rows: Vec<DeliveredNotInvoicedRow> = deliveries
         .into_iter()
-        .filter(|d| d.net > 0)
+        .filter(|d| d.net > 0 && d.invoice_number.is_none())
         .map(|d| DeliveredNotInvoicedRow {
             delivery_number: d.number,
             date: d.date,
@@ -432,5 +437,219 @@ pub fn delivered_not_invoiced(conn: &Connection) -> Result<DeliveredNotInvoiced>
     Ok(DeliveredNotInvoiced {
         total: rows.iter().map(|r| r.net).sum(),
         rows,
+    })
+}
+
+/**
+ * A delivery line's share of its order line's net: the net up to and including it less the net
+ * before it, so the parts of a line delivered piecemeal add up to the order line exactly.
+ */
+fn share_of_net(
+    net: Piastres,
+    ordered: Quantity,
+    before: Quantity,
+    quantity: Quantity,
+) -> Piastres {
+    if ordered <= 0 {
+        return 0;
+    }
+    let upto = |q: Quantity| mul_div_round(net, q.min(ordered), ordered);
+    upto(before + quantity) - upto(before)
+}
+
+/** An invoice for delivery notes (#123): uninvoiced deliveries of one customer. */
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryInvoiceInput {
+    pub date: IsoDate,
+    pub delivery_numbers: Vec<i64>,
+    /** The customer's reference; the orders' references when left out. */
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<String>,
+    #[serde(default)]
+    pub notes: String,
+}
+
+/** The deliveries to bill, after checking each is there, uninvoiced, and for one customer. */
+fn to_bill(conn: &Connection, date: &str, numbers: &[i64]) -> Result<Vec<Delivery>> {
+    assert_iso_date(date)?;
+    if numbers.is_empty() {
+        return refuse(
+            "invoice_needs_deliveries",
+            "An invoice from delivery notes needs at least one delivery",
+        );
+    }
+    let mut deliveries: Vec<Delivery> = Vec::with_capacity(numbers.len());
+    for &number in numbers {
+        let d = find_delivery(conn, number)?;
+        if let Some(invoice) = d.invoice_number {
+            return Err(BusinessError::new(
+                "delivery_invoiced",
+                format!("Delivery note {number} is already on invoice {invoice}"),
+            )
+            .with_detail(invoice.to_string()));
+        }
+        if deliveries.iter().any(|x| x.number == number) {
+            return refuse(
+                "delivery_invoiced",
+                format!("Delivery note {number} is picked twice"),
+            );
+        }
+        if deliveries
+            .first()
+            .is_some_and(|x| x.customer_id != d.customer_id)
+        {
+            return refuse(
+                "deliveries_customer_differs",
+                "The delivery notes are for different customers",
+            );
+        }
+        deliveries.push(d);
+    }
+    Ok(deliveries)
+}
+
+/** Each delivery line as an invoice line: the order's price, with its share of the line discount. */
+fn billed_lines(deliveries: &[Delivery]) -> Vec<(&DeliveryLine, InvoiceLineInput)> {
+    deliveries
+        .iter()
+        .flat_map(|d| d.lines.iter())
+        .map(|l| {
+            let gross = mul_div_round(l.quantity, l.unit_price, 1000);
+            let input = if gross >= l.net {
+                InvoiceLineInput {
+                    item_id: l.item_id,
+                    unit: l.unit.clone(),
+                    quantity: l.quantity as f64,
+                    unit_price: l.unit_price as f64,
+                    discount: (gross > l.net).then_some((gross - l.net) as f64),
+                    serials: None,
+                }
+            } else {
+                as_invoice_line(l.item_id, l.unit.clone(), l.quantity, l.net)
+            };
+            (l, input)
+        })
+        .collect()
+}
+
+/** What an invoice for these deliveries comes to on a date, without posting anything. */
+pub fn price_delivery_invoice(
+    conn: &Connection,
+    date: &str,
+    numbers: &[i64],
+) -> Result<PricedInvoice> {
+    let deliveries = to_bill(conn, date, numbers)?;
+    let lines: Vec<InvoiceLineInput> = billed_lines(&deliveries).into_iter().map(|x| x.1).collect();
+    price_invoice(conn, date, &lines)
+}
+
+/**
+ * A tax invoice for goods already delivered: Dr Receivables (tagged with the customer), Cr Sales
+ * and Output VAT. The deliveries posted the stock and cost, so the invoice moves neither; each
+ * line keeps its delivery's cost for a later credit note.
+ */
+pub fn invoice_deliveries(
+    conn: &Connection,
+    input: &DeliveryInvoiceInput,
+    user_id: i64,
+) -> Result<SalesInvoiceResult> {
+    let deliveries = to_bill(conn, &input.date, &input.delivery_numbers)?;
+    let billed = billed_lines(&deliveries);
+    let lines: Vec<InvoiceLineInput> = billed.iter().map(|x| x.1.clone()).collect();
+    let priced = price_invoice(conn, &input.date, &lines)?;
+    if priced.total == 0 {
+        return refuse("invoice_total_zero", "The invoice total is zero");
+    }
+    let first = &deliveries[0];
+    let numbers = deliveries
+        .iter()
+        .map(|d| d.number.to_string())
+        .collect::<Vec<_>>()
+        .join("، ");
+    let reference = match &input.reference {
+        Some(r) => r.trim().to_string(),
+        None => {
+            let mut refs: Vec<&str> = Vec::new();
+            for d in &deliveries {
+                let r = d.reference.trim();
+                if !r.is_empty() && !refs.contains(&r) {
+                    refs.push(r);
+                }
+            }
+            refs.join("، ")
+        }
+    };
+    let notes = match input.notes.trim() {
+        "" => format!("عن أذون التسليم {numbers}"),
+        n => n.to_string(),
+    };
+
+    let number = next_number(conn, "sales_invoices")?;
+    let mut journal = vec![JournalLine {
+        customer_id: Some(first.customer_id),
+        ..JournalLine::debit(account_by_role(conn, "receivables")?, priced.total)
+    }];
+    if priced.net > 0 {
+        journal.push(JournalLine::credit(
+            account_by_role(conn, "sales")?,
+            priced.net,
+        ));
+    }
+    if priced.vat > 0 {
+        journal.push(JournalLine::credit(
+            account_by_role(conn, "output_vat")?,
+            priced.vat,
+        ));
+    }
+    let entry_id = post_journal_entry(
+        conn,
+        &JournalEntryInput {
+            date: input.date.clone(),
+            memo: format!(
+                "فاتورة مبيعات رقم {number} - {} (أذون تسليم {numbers})",
+                first.customer_name
+            ),
+            lines: journal,
+        },
+        "sales_invoice",
+    )?;
+    conn.execute(
+        "INSERT INTO sales_invoices (number, date, customer_id, warehouse_id, reference, notes, entry_id, user_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        params![
+            number,
+            input.date,
+            first.customer_id,
+            first.warehouse_id,
+            reference,
+            notes,
+            entry_id,
+            user_id
+        ],
+    )?;
+    let id = conn.last_insert_rowid();
+    for d in &deliveries {
+        conn.execute(
+            "INSERT INTO sales_delivery_invoices (delivery_id, invoice_id) VALUES (?, ?)",
+            params![d.id, id],
+        )?;
+    }
+    for (l, (delivered, _)) in priced.lines.iter().zip(&billed) {
+        conn.execute(
+            "INSERT INTO sales_invoice_lines (invoice_id, item_id, unit, quantity, unit_price, discount, net, vat_rate, vat, cost)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            params![id, l.item_id, l.unit, l.quantity, l.unit_price, l.discount, l.net, l.vat_rate, l.vat, delivered.cost],
+        )?;
+        conn.execute(
+            "INSERT INTO sales_invoice_delivery_lines (invoice_line_id, delivery_line_id) VALUES (?, ?)",
+            params![conn.last_insert_rowid(), delivered.line_id],
+        )?;
+    }
+    Ok(SalesInvoiceResult {
+        id,
+        number,
+        total: priced.total,
+        below_zero: Vec::new(),
     })
 }

@@ -65,6 +65,8 @@ export type SalesInvoice = {
         date: IsoDate;
         total: Piastres;
     }[];
+    /** The delivery notes it billed (#123); empty for a direct invoice. */
+    deliveries: number[];
     lines: (InvoiceLine & {
         lineId: number;
         nameAr: string;

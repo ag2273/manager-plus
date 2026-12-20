@@ -54,6 +54,8 @@ export type Delivery = {
     reference: string;
     notes: string;
     deliveredBy: string;
+    /** The sales invoice that billed it (#123), once invoiced. */
+    invoiceNumber: number | null;
     net: Piastres;
     cost: Piastres;
     lines: DeliveryLine[];
@@ -84,4 +86,12 @@ export type DeliveredNotInvoicedRow = {
 export type DeliveredNotInvoiced = {
     rows: DeliveredNotInvoicedRow[];
     total: Piastres;
+};
+/** A sales invoice for delivery notes (#123): uninvoiced deliveries of one customer, at the orders' prices. */
+export type DeliveryInvoiceInput = {
+    date: IsoDate;
+    deliveryNumbers: number[];
+    /** The customer's reference; the orders' references when left out. */
+    reference?: string;
+    notes?: string;
 };

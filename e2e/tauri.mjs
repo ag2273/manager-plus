@@ -214,6 +214,18 @@ try {
   });
   check(delivered === true, `a delivery note takes the ordered goods out of stock through the Rust core${delivered === true ? "" : `: ${delivered}`}`);
 
+  // Invoicing that delivery bills it at the order's price and leaves the stock alone (#123).
+  const billed = await run(session, async () => {
+    const item = (await window.api.call("items", [{ search: "راوتر" }])).value[0].id;
+    const pending = (await window.api.call("deliveredNotInvoiced", [])).value.rows;
+    const before = (await window.api.call("stockOnHand", [item])).value.total;
+    const posted = await window.api.call("invoiceDeliveries", [{ date: "2026-02-10", deliveryNumbers: [pending[pending.length - 1].deliveryNumber] }]);
+    const after = (await window.api.call("stockOnHand", [item])).value.total;
+    const left = (await window.api.call("deliveredNotInvoiced", [])).value.rows.length;
+    return posted.ok && after === before && left === pending.length - 1 ? true : JSON.stringify({ posted, before, after, left });
+  });
+  check(billed === true, `a sales invoice from a delivery note bills it without moving stock through the Rust core${billed === true ? "" : `: ${billed}`}`);
+
   // A serialised item bought with its serials: they show on the old invoice and in the item's list (#97, notes 5-6).
   const serialised = await run(session, async () => {
     const tax = (await window.api.call("taxCodes", [])).value[0].id;

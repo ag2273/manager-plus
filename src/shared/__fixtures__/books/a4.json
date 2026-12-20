@@ -125,6 +125,7 @@
     "reference": "PO-22",
     "notes": "الدفعة الأولى",
     "deliveredBy": "أيمن",
+    "invoiceNumber": null,
     "net": 120000,
     "cost": 135000,
     "lines": [
@@ -183,6 +184,7 @@
     "total": 262200,
     "credited": 0,
     "creditNotes": [],
+    "deliveries": [],
     "lines": [
       {
         "lineId": 1,

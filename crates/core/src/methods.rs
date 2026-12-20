@@ -141,6 +141,8 @@ pub const BUSINESS_METHODS: &[&str] = &[
     "findDelivery",
     "backorders",
     "deliveredNotInvoiced",
+    "priceDeliveryInvoice",
+    "invoiceDeliveries",
     "reservedStock",
     "availableStock",
     "saveGoodsReceipt",

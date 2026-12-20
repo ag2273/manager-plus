@@ -546,7 +546,10 @@ function InvoiceRow({
       <tr>
         <td>{invoice.number}</td>
         <td className="muted">{invoice.date}</td>
-        <td>{invoice.customerName}</td>
+        <td>
+          {invoice.customerName}
+          {invoice.deliveries.length > 0 && <div className="small muted">{ar.deliveries.fromDeliveries(invoice.deliveries.join("، "))}</div>}
+        </td>
         <td className="num">{formatMoney(invoice.total)}</td>
         <td className="num muted">{invoice.credited > 0 && formatMoney(invoice.credited)}</td>
         <td>
@@ -557,9 +560,11 @@ function InvoiceRow({
             <button type="button" className="btn btn-small" onClick={() => void send({ kind: "invoice", number: invoice.number, output: "pdf" })}>
               {ar.parties.pdf}
             </button>
-            <button type="button" className="btn btn-small" onClick={() => void send({ kind: "deliveryNote", number: invoice.number, output: "print" })}>
-              {ar.quotations.deliveryNote}
-            </button>
+            {invoice.deliveries.length === 0 && (
+              <button type="button" className="btn btn-small" onClick={() => void send({ kind: "deliveryNote", number: invoice.number, output: "print" })}>
+                {ar.quotations.deliveryNote}
+              </button>
+            )}
             <button type="button" className="btn btn-small" aria-expanded={open} onClick={onToggle}>
               {open ? ar.invoices.hide : ar.invoices.details}
             </button>
